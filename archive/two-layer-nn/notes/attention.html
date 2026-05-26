@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Attention の直感的可視化</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a2028;
+    --panel2: #232c38;
+    --border: #2a3441;
+    --text: #e6e6e6;
+    --muted: #8a96a3;
+    --accent: #5eb1ff;
+    --green: #6cd18f;
+    --orange: #ffa657;
+    --purple: #c39bff;
+    --yellow: #f0d674;
+    --red: #ff7b72;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro JP", "Hiragino Kaku Gothic ProN", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 24px 0 12px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .lead { color: var(--muted); margin-bottom: 20px; font-size: 14px; }
+
+  /* コントロール */
+  .controls {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 14px 18px; margin-bottom: 14px;
+  }
+  .control-row {
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    margin: 6px 0;
+  }
+  .control-label { color: var(--muted); font-size: 12px; min-width: 140px; }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 12px;
+    transition: all .15s; font-family: inherit;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #0a0e13; border-color: var(--accent); font-weight: 600; }
+
+  /* メインビュー */
+  .stage {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 24px; margin-bottom: 16px;
+  }
+  .sentence-display {
+    text-align: center;
+    font-size: 13px; color: var(--muted);
+    margin-bottom: 16px;
+    font-style: italic;
+  }
+
+  /* トークン */
+  .tokens-row {
+    display: flex; gap: 6px; justify-content: center;
+    flex-wrap: wrap; margin: 12px 0;
+  }
+  .token {
+    background: var(--panel2);
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all .2s;
+    position: relative;
+    min-width: 60px;
+    text-align: center;
+  }
+  .token:hover { border-color: var(--accent); }
+  .token.query {
+    background: rgba(94,177,255,0.2);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(94,177,255,0.3), 0 0 20px rgba(94,177,255,0.4);
+    transform: translateY(-3px);
+  }
+  .token .attn-bar {
+    position: absolute; bottom: -10px; left: 0; right: 0;
+    height: 4px; background: var(--accent);
+    border-radius: 0 0 6px 6px;
+    transition: width .3s, opacity .3s;
+    margin: 0 auto;
+  }
+  .token.attended {
+    background: rgba(108,209,143,0.15);
+    border-color: var(--green);
+  }
+  .token.attended.strong {
+    box-shadow: 0 0 16px rgba(108,209,143,0.5);
+  }
+
+  /* SVG arrow layer */
+  .arrow-layer {
+    height: 80px;
+    position: relative;
+  }
+
+  /* 注目度バーチャート */
+  .attn-chart {
+    background: #0a0e13;
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin: 12px 0;
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 12px;
+  }
+  .attn-bar-row {
+    display: flex; align-items: center;
+    margin: 4px 0; gap: 8px;
+  }
+  .attn-bar-label {
+    min-width: 70px; text-align: right; color: var(--muted);
+  }
+  .attn-bar-track {
+    flex: 1; height: 18px;
+    background: rgba(255,255,255,0.03);
+    border-radius: 3px;
+    overflow: hidden;
+    position: relative;
+  }
+  .attn-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--green));
+    transition: width .4s;
+  }
+  .attn-bar-value {
+    min-width: 50px; color: var(--green);
+    font-weight: 600;
+  }
+
+  /* 計算式表示 */
+  .compute-panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 18px;
+    margin-bottom: 16px;
+  }
+  .compute-step {
+    background: #0a0e13;
+    border-left: 3px solid var(--purple);
+    padding: 10px 14px;
+    margin: 8px 0;
+    border-radius: 4px;
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+  .compute-step .label {
+    color: var(--purple); font-weight: 600;
+    display: block; margin-bottom: 4px;
+    font-family: inherit; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  code {
+    background: #0a0e13; padding: 2px 6px; border-radius: 3px;
+    font-size: 12px; color: var(--yellow);
+  }
+
+  /* 比較セクション */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin: 12px 0;
+  }
+  .compare-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 16px;
+  }
+  .compare-card h3 { margin: 0 0 8px; color: var(--accent); font-size: 14px; }
+
+  .insight {
+    background: rgba(195,155,255,0.08);
+    border-left: 3px solid var(--purple);
+    padding: 12px 16px; border-radius: 4px;
+    margin: 12px 0; font-size: 13px;
+  }
+  .insight strong { color: var(--purple); }
+
+  .hint {
+    background: rgba(94,177,255,0.08);
+    border-left: 3px solid var(--accent);
+    padding: 10px 14px; border-radius: 4px;
+    font-size: 12px; color: var(--muted);
+    margin: 10px 0;
+  }
+</style>
+</head>
+<body>
+
+<h1>👁️ Attention — 「どこを見るか」を入力ごとに決める仕組み</h1>
+<p class="lead">代名詞 "it" は同じ単語でも、文脈で指す先が変わります。Attention はそれを動的に解決します。</p>
+
+<div class="controls">
+  <div class="control-row">
+    <span class="control-label">📜 文を選ぶ:</span>
+    <button class="sentence-btn active" data-sent="0">文A: "...because it was tired"</button>
+    <button class="sentence-btn" data-sent="1">文B: "...because it was wide"</button>
+  </div>
+  <div class="control-row">
+    <span class="control-label">🔍 視点 (Query):</span>
+    <span style="color: var(--muted); font-size: 12px;">下のトークンをクリックすると、そのトークンの視点で「どこを見ているか」が見える</span>
+  </div>
+</div>
+
+<h2>1️⃣ トークンを並べる</h2>
+<div class="stage">
+  <div class="sentence-display" id="sentence-display"></div>
+  <div class="tokens-row" id="tokens"></div>
+  <div class="hint" id="hint">💡 上のトークンをクリック! "it" を選ぶと、文脈によって違う場所に注目するのが見えます</div>
+</div>
+
+<h2>2️⃣ 注目度 (Attention Weights) の可視化</h2>
+<div class="stage">
+  <div class="attn-chart" id="attn-chart">
+    <div style="color: var(--muted); text-align: center; padding: 20px;">トークンを選択してください</div>
+  </div>
+</div>
+
+<h2>3️⃣ 計算過程 (内部で何が起きているか)</h2>
+<div class="compute-panel" id="compute-panel">
+  <div style="color: var(--muted);">トークンを選択すると計算過程が表示されます</div>
+</div>
+
+<h2>4️⃣ Affine vs Attention — 何が違う?</h2>
+<div class="compare-grid">
+  <div class="compare-card">
+    <h3>📐 Affine 層 (静的)</h3>
+    <div class="compute-step" style="border-left-color: var(--orange);">
+<span class="label">混ぜ方</span>
+y_j = w1·x1 + w2·x2 + w3·x3 + b
+
+重み w は学習後固定。
+どんな入力でも同じ配線。</div>
+    <p style="font-size: 12px; color: var(--muted);">
+      入力が「The cat」でも「The dog」でも、同じ "the" には同じ処理が適用される。
+    </p>
+  </div>
+
+  <div class="compare-card">
+    <h3>👁️ Attention 層 (動的)</h3>
+    <div class="compute-step" style="border-left-color: var(--green);">
+<span class="label">混ぜ方</span>
+y_j = α1(x)·v1 + α2(x)·v2 + ...
+
+係数 α は入力 x から毎回計算される。
+入力が変われば、配線も変わる。</div>
+    <p style="font-size: 12px; color: var(--muted);">
+      同じ "it" でも文脈次第で「animal」を見たり「street」を見たり。
+    </p>
+  </div>
+</div>
+
+<div class="insight">
+<strong>これがミソ:</strong> Attention の中身は <code>Affine + Softmax</code> で出来ている。
+新しい数学が必要なわけじゃなく、<strong>あなたが今書いているパーツの組み合わせ</strong>で「動的な配線」を実現している。
+</div>
+
+<h2>5️⃣ これまでの議論との接続</h2>
+<div class="compare-grid">
+  <div class="compare-card">
+    <h3>🔬 解釈可能性</h3>
+    <p style="font-size: 13px;">
+      「Attention 可視化」が直接できるのは、Attention の α が入力ごとに観測できる「実数の重み」だから。
+      Affine の W は固定なので「この入力のとき何を見ていたか」は分からない。
+    </p>
+  </div>
+  <div class="compare-card">
+    <h3>🧠 Induction Heads</h3>
+    <p style="font-size: 13px;">
+      "Mr. Smith ... Mr. ___" → "Smith" を予測する回路は、
+      <strong>特定の Attention head が「直前の同じトークン」に α を集中させる</strong>仕組み。
+      Affine では原理的に実装できない。
+    </p>
+  </div>
+</div>
+
+<script>
+// ============== データ ==============
+const sentences = [
+  {
+    tokens: ['The', 'animal', "didn't", 'cross', 'the', 'street', 'because', 'it', 'was', 'tired'],
+    description: '"animal" が疲れていた → "it" は animal を指す',
+    // it (index 7) の attention weights
+    itAttention: {
+      'The': 0.03,
+      'animal': 0.52,    // ⭐ 主に animal を見る
+      "didn't": 0.05,
+      'cross': 0.06,
+      'the': 0.03,
+      'street': 0.08,
+      'because': 0.04,
+      'it': 0.05,
+      'was': 0.04,
+      'tired': 0.10,
+    }
+  },
+  {
+    tokens: ['The', 'animal', "didn't", 'cross', 'the', 'street', 'because', 'it', 'was', 'wide'],
+    description: '"street" が広すぎた → "it" は street を指す',
+    itAttention: {
+      'The': 0.03,
+      'animal': 0.08,
+      "didn't": 0.04,
+      'cross': 0.07,
+      'the': 0.04,
+      'street': 0.50,    // ⭐ 主に street を見る
+      'because': 0.04,
+      'it': 0.05,
+      'was': 0.04,
+      'wide': 0.11,
+    }
+  }
+];
+
+// 他のトークンの attention は簡易的に生成
+function getAttention(sentIdx, tokenIdx) {
+  const sent = sentences[sentIdx];
+  const tokens = sent.tokens;
+  const queryToken = tokens[tokenIdx];
+
+  // "it" の場合は特別な辞書を使う
+  if (queryToken === 'it') {
+    return tokens.map(t => sent.itAttention[t] || 0.05);
+  }
+
+  // それ以外: シンプルなルールで生成
+  // - 自分自身に少し
+  // - 隣接トークンに多め
+  // - 意味的に関連しそうなものに多め
+  const attn = tokens.map((t, i) => {
+    let w = 0.02;
+    if (i === tokenIdx) w = 0.15; // self
+    const dist = Math.abs(i - tokenIdx);
+    if (dist === 1) w += 0.15;
+    if (dist === 2) w += 0.08;
+    // 名詞は主語/目的語的なものに注目しがち
+    if (['animal', 'street'].includes(queryToken) && ['didn\'t','cross','was'].includes(t)) w += 0.1;
+    if (queryToken === 'cross' && ['animal', 'street'].includes(t)) w += 0.15;
+    return w;
+  });
+
+  // 正規化
+  const sum = attn.reduce((a, b) => a + b, 0);
+  return attn.map(w => w / sum);
+}
+
+// ============== レンダリング ==============
+let currentSent = 0;
+let currentQueryIdx = -1;
+
+function renderSentence() {
+  const sent = sentences[currentSent];
+  document.getElementById('sentence-display').textContent = '「' + sent.tokens.join(' ') + '」 — ' + sent.description;
+
+  const container = document.getElementById('tokens');
+  container.innerHTML = '';
+  sent.tokens.forEach((tok, i) => {
+    const div = document.createElement('div');
+    div.className = 'token';
+    div.dataset.idx = i;
+    div.textContent = tok;
+    div.onclick = () => {
+      currentQueryIdx = i;
+      renderAttention();
+    };
+    container.appendChild(div);
+  });
+
+  // 初期表示: "it" を自動で選択
+  const itIdx = sent.tokens.indexOf('it');
+  if (itIdx >= 0) {
+    currentQueryIdx = itIdx;
+    renderAttention();
+  } else {
+    currentQueryIdx = -1;
+  }
+}
+
+function renderAttention() {
+  const sent = sentences[currentSent];
+  const tokens = sent.tokens;
+
+  // トークンのハイライト更新
+  document.querySelectorAll('.token').forEach((el, i) => {
+    el.classList.remove('query', 'attended', 'strong');
+    if (i === currentQueryIdx) {
+      el.classList.add('query');
+    }
+  });
+
+  if (currentQueryIdx < 0) return;
+
+  const attn = getAttention(currentSent, currentQueryIdx);
+  const maxAttn = Math.max(...attn);
+
+  // attended のハイライト
+  document.querySelectorAll('.token').forEach((el, i) => {
+    if (i === currentQueryIdx) return;
+    if (attn[i] >= 0.20) {
+      el.classList.add('attended', 'strong');
+    } else if (attn[i] >= 0.10) {
+      el.classList.add('attended');
+    }
+  });
+
+  // バーチャート
+  const chart = document.getElementById('attn-chart');
+  const queryWord = tokens[currentQueryIdx];
+  chart.innerHTML = `<div style="color: var(--accent); margin-bottom: 10px; font-size: 13px; font-weight: 600;">
+    視点: <span style="color: var(--text);">"${queryWord}"</span> から見た、各トークンへの注目度 α
+  </div>`;
+
+  // ソートして表示 (大きい順)
+  const indexed = attn.map((w, i) => ({w, i, t: tokens[i]}));
+  indexed.sort((a, b) => b.w - a.w);
+
+  indexed.forEach(({w, i, t}) => {
+    const row = document.createElement('div');
+    row.className = 'attn-bar-row';
+    const isSelf = i === currentQueryIdx;
+    row.innerHTML = `
+      <div class="attn-bar-label">${t}${isSelf ? ' (self)' : ''}</div>
+      <div class="attn-bar-track">
+        <div class="attn-bar-fill" style="width: ${(w / maxAttn * 100).toFixed(0)}%; ${isSelf ? 'background: linear-gradient(90deg, #c39bff, #5eb1ff);' : ''}"></div>
+      </div>
+      <div class="attn-bar-value">${w.toFixed(3)}</div>
+    `;
+    chart.appendChild(row);
+  });
+
+  // 計算過程
+  const top = indexed[0];
+  const compute = document.getElementById('compute-panel');
+  compute.innerHTML = `
+    <div class="compute-step">
+<span class="label">Step 1: Query を作る</span>
+"${queryWord}" のベクトル x_${currentQueryIdx} に Affine を通す:
+  q_${currentQueryIdx} = Affine_Q(x_${currentQueryIdx})
+  →「俺は何を探している?」を表すベクトル
+    </div>
+
+    <div class="compute-step">
+<span class="label">Step 2: 全トークンの Key と内積</span>
+他の全トークンに Affine_K を通して Key を作り、内積でマッチ度を計算:
+  score_i = q_${currentQueryIdx} · k_i
+
+  例:
+    q_${currentQueryIdx} · k("${top.t}") = 高い値 → マッチ!
+    q_${currentQueryIdx} · k("低マッチ単語") = 低い値
+    </div>
+
+    <div class="compute-step">
+<span class="label">Step 3: Softmax で正規化 → α</span>
+スコアを Softmax にかけて、合計1の「注目度分布」に:
+  α = softmax(scores)
+
+  ↑ ⭐ ここで Softmax!
+    あなたが学んでいる Softmax が、Attention の核心で使われる。
+    </div>
+
+    <div class="compute-step">
+<span class="label">Step 4: Value を α で重み付けして合計</span>
+各トークンの Value (Affine_V を通したもの) を α で重み付け平均:
+  output_${currentQueryIdx} = Σ α_i · v_i
+
+  → "${queryWord}" は主に "${top.t}" (α=${top.w.toFixed(2)}) の情報を取り込む
+    </div>
+  `;
+
+  // ヒント更新
+  if (queryWord === 'it') {
+    document.getElementById('hint').innerHTML =
+      `💡 文を切り替えてみて! 同じ "it" でも、注目先が <strong style="color: var(--green);">"${top.t}"</strong> に変わるのが Attention の動的さ`;
+  } else {
+    document.getElementById('hint').innerHTML =
+      `💡 "it" をクリックすると、文脈に応じて注目先が変わるのが見られます`;
+  }
+}
+
+document.querySelectorAll('.sentence-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.sentence-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentSent = parseInt(btn.dataset.sent);
+    renderSentence();
+  };
+});
+
+renderSentence();
+</script>
+
+</body>
+</html>

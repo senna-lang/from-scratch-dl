@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>残差接続 &amp; LayerNorm を可視化</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c2230;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-2: #d2a8ff;
+    --green: #3fb950;
+    --orange: #ff9b3d;
+    --pink: #f778ba;
+    --yellow: #ffd33d;
+    --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+  }
+  .container { max-width: 1100px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; border-bottom: 2px solid var(--accent); padding-bottom: 12px; margin-bottom: 8px; }
+  h2 { font-size: 22px; margin-top: 56px; color: var(--accent); border-left: 4px solid var(--accent); padding-left: 12px; }
+  h3 { color: var(--accent-2); margin-top: 32px; }
+  .subtitle { color: var(--muted); margin-top: 0; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+    margin: 20px 0;
+  }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 14px;
+    font-family: inherit; transition: all 0.2s;
+  }
+  button:hover { background: #2a3142; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #79b8ff; }
+  .stage { background: var(--panel-2); border-radius: 8px; padding: 16px; overflow-x: auto; }
+  svg { display: block; margin: 0 auto; }
+  .note {
+    background: rgba(88, 166, 255, 0.08);
+    border-left: 3px solid var(--accent);
+    padding: 10px 14px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .note .label { color: var(--accent); font-weight: 600; }
+  .warn {
+    background: rgba(248, 81, 73, 0.08);
+    border-left: 3px solid var(--red);
+    padding: 10px 14px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .warn .label { color: var(--red); font-weight: 600; }
+  code { background: var(--panel-2); padding: 2px 6px; border-radius: 3px; font-size: 13px; }
+
+  /* Vector cells */
+  .vec-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .vec-label { min-width: 140px; color: var(--muted); }
+  .vec-cells { display: flex; gap: 3px; }
+  .vec-cell {
+    width: 38px; height: 32px; border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; color: #0d1117;
+    transition: all 0.5s;
+  }
+  .vec-stat { color: var(--muted); margin-left: 12px; font-size: 12px; }
+
+  .status {
+    background: var(--panel-2);
+    border-left: 4px solid var(--accent);
+    padding: 12px 16px; border-radius: 4px; margin-top: 12px; font-size: 14px;
+  }
+  .status .step-label { color: var(--accent); font-weight: 600; margin-right: 8px; }
+
+  /* Slider */
+  .slider-row { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
+  .slider-row label { min-width: 140px; color: var(--muted); }
+  input[type=range] { flex: 1; max-width: 400px; }
+  .slider-value { font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent); min-width: 50px; }
+
+  /* Bar chart for gradient flow */
+  .bars { display: flex; align-items: flex-end; gap: 6px; height: 180px; padding: 16px; background: var(--panel-2); border-radius: 8px; }
+  .bar {
+    flex: 1; min-width: 30px; background: linear-gradient(180deg, var(--accent), #1f6feb);
+    border-radius: 4px 4px 0 0; position: relative;
+    transition: height 0.6s;
+    display: flex; justify-content: center; align-items: flex-start; padding-top: 4px;
+    color: #0d1117; font-weight: 600; font-size: 11px;
+  }
+  .bar.weak { background: linear-gradient(180deg, var(--red), #8c2a25); color: #fff; }
+  .bar-label { position: absolute; bottom: -22px; color: var(--muted); font-size: 11px; }
+
+  ul.lead-list { margin: 6px 0 0 0; padding-left: 20px; }
+  ul.lead-list li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <h1>残差接続 &amp; LayerNorm を可視化</h1>
+  <p class="subtitle">Transformer ブロックの最後のピース ─ なぜこの2つが必要なのか</p>
+
+  <!-- ===================== Section 1: Residual ===================== -->
+  <h2>① 残差接続 (Residual Connection)</h2>
+  <p>
+    Transformer ブロックは Attention や FFN のあとに、必ず <strong>「入力をそのまま足し戻す」</strong> 操作が入ります。
+    式にすると非常にシンプルです:
+  </p>
+
+  <div class="panel">
+    <div style="text-align:center; font-size:20px; font-family:ui-monospace,Menlo,monospace; margin: 10px 0 20px;">
+      <strong>y = F(x) + x</strong>
+    </div>
+    <div class="note">
+      <span class="label">読み方:</span> サブ層 F (= Attention or FFN) の出力に、<strong>F に入る前の x をそのまま加算</strong> する。
+      つまり F は「x をどう変えたいか (差分)」を学習するだけでよい。
+    </div>
+
+    <h3>図解</h3>
+    <div class="stage">
+      <svg width="780" height="320" viewBox="0 0 780 320">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+          </marker>
+          <marker id="arr-pink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#f778ba"/>
+          </marker>
+        </defs>
+
+        <!-- Input -->
+        <rect x="320" y="20" width="140" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+        <text x="390" y="48" text-anchor="middle" fill="#e6edf3" font-size="15" font-weight="600">入力 x</text>
+
+        <!-- Branch point -->
+        <circle cx="390" cy="90" r="5" fill="#f778ba"/>
+        <text x="410" y="94" fill="#f778ba" font-size="12">分岐点</text>
+
+        <line x1="390" y1="64" x2="390" y2="85" stroke="#30363d" stroke-width="2"/>
+
+        <!-- Main path going through F -->
+        <line x1="390" y1="95" x2="390" y2="130" stroke="#30363d" stroke-width="2" marker-end="url(#arr)"/>
+        <rect x="290" y="130" width="200" height="56" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+        <text x="390" y="156" text-anchor="middle" fill="#ff9b3d" font-size="15" font-weight="600">サブ層 F</text>
+        <text x="390" y="174" text-anchor="middle" fill="#8b949e" font-size="12">(Attention または FFN)</text>
+
+        <text x="510" y="160" fill="#8b949e" font-size="13">→ F(x) を出力</text>
+
+        <line x1="390" y1="186" x2="390" y2="220" stroke="#30363d" stroke-width="2" marker-end="url(#arr)"/>
+
+        <!-- Skip path -->
+        <path d="M 390,90 Q 620,90 620,230 L 460,230" fill="none" stroke="#f778ba" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#arr-pink)"/>
+        <text x="640" y="160" fill="#f778ba" font-size="12" text-anchor="middle">残差</text>
+        <text x="640" y="178" fill="#f778ba" font-size="12" text-anchor="middle">(skip)</text>
+
+        <!-- Sum -->
+        <circle cx="390" cy="240" r="20" fill="#1c2230" stroke="#f778ba" stroke-width="2"/>
+        <text x="390" y="246" text-anchor="middle" fill="#f778ba" font-size="20" font-weight="700">+</text>
+
+        <!-- Output -->
+        <line x1="390" y1="260" x2="390" y2="285" stroke="#30363d" stroke-width="2" marker-end="url(#arr)"/>
+        <rect x="280" y="285" width="220" height="30" rx="8" fill="#1c2230" stroke="#3fb950" stroke-width="2"/>
+        <text x="390" y="305" text-anchor="middle" fill="#3fb950" font-size="14" font-weight="600">出力 y = F(x) + x</text>
+      </svg>
+    </div>
+
+    <h3>なぜ必要? — 2つの理由</h3>
+
+    <div class="note">
+      <span class="label">理由 1: 勾配が消えない</span>
+      <p style="margin: 6px 0 0;">
+        深い NN では、誤差逆伝播のときに勾配が層を通るたびに小さくなり、<strong>浅い層まで届かなくなる</strong> (勾配消失問題)。
+        残差接続があると、<code>y = F(x) + x</code> の <code>+ x</code> 部分を通って勾配が <strong>「ショートカット」で直接流れる</strong>。
+        100 層あっても、浅い層まで勾配がしっかり届きます。
+      </p>
+    </div>
+
+    <div class="note">
+      <span class="label">理由 2: 「何もしない」が簡単に学べる</span>
+      <p style="margin: 6px 0 0;">
+        残差接続がないと、ある層が「何もしたくない」(= 恒等変換 y = x がベスト) ときに、わざわざその関数を学習しないといけない。<br>
+        残差接続があれば、<strong>F が 0 を出すだけで y = x になる</strong>。<br>
+        → 「不要な層は自然にスキップ」されるので、層を深くしてもデメリットが少ない。
+      </p>
+    </div>
+
+    <h3>勾配の流れを比較</h3>
+    <div class="panel" style="background: var(--panel-2);">
+      <div class="controls">
+        <button class="primary" id="gradToggle">残差あり ⇄ なし を切り替え</button>
+      </div>
+      <div style="margin-bottom: 8px; color: var(--muted); font-size: 13px;" id="gradMode">現在: <strong style="color: var(--accent)">残差あり</strong> ─ 100 層の各層に届く勾配の大きさ</div>
+      <div class="bars" id="gradBars" style="position: relative;"></div>
+      <p style="margin-top: 32px; color: var(--muted); font-size: 13px;">
+        残差なしの場合、勾配が指数的に減衰して浅い層に届かない (赤いバー)。残差ありなら、どの層にもほぼ均等に届く (青いバー)。
+      </p>
+    </div>
+  </div>
+
+  <!-- ===================== Section 2: LayerNorm ===================== -->
+  <h2>② LayerNorm</h2>
+  <p>
+    残差接続のあと (または前) には、<strong>LayerNorm</strong> という正規化処理が入ります。
+    やっていることは「<strong>ベクトルを平均 0・分散 1 に揃える</strong>」だけ。
+  </p>
+
+  <div class="panel">
+    <div style="text-align:center; font-size:18px; font-family:ui-monospace,Menlo,monospace; margin: 10px 0 20px;">
+      <strong>LN(x) = γ · (x − μ) / √(σ² + ε)  +  β</strong>
+    </div>
+
+    <div class="note">
+      <span class="label">記号の意味:</span>
+      <ul class="lead-list">
+        <li><code>μ</code> = ベクトル x の平均</li>
+        <li><code>σ²</code> = ベクトル x の分散</li>
+        <li><code>ε</code> = 0除算防止の小さい数 (例: 1e-5)</li>
+        <li><code>γ, β</code> = <strong>学習可能なスケール/シフト</strong> (両方ともベクトル)</li>
+      </ul>
+    </div>
+
+    <h3>具体例: 1 トークンのベクトルを正規化する</h3>
+
+    <div class="slider-row">
+      <label>入力のばらつき具合</label>
+      <input type="range" id="scaleSlider" min="0.5" max="6" step="0.1" value="3">
+      <span class="slider-value" id="scaleValue">×3.0</span>
+    </div>
+    <div class="slider-row">
+      <label>γ (スケール)</label>
+      <input type="range" id="gammaSlider" min="0.2" max="2" step="0.1" value="1">
+      <span class="slider-value" id="gammaValue">1.0</span>
+    </div>
+    <div class="slider-row">
+      <label>β (シフト)</label>
+      <input type="range" id="betaSlider" min="-1" max="1" step="0.1" value="0">
+      <span class="slider-value" id="betaValue">0.0</span>
+    </div>
+
+    <h3 style="margin-top:24px;">変換の様子</h3>
+    <div class="vec-row">
+      <span class="vec-label">入力 x</span>
+      <div class="vec-cells" id="lnInput"></div>
+      <span class="vec-stat" id="lnInputStat"></span>
+    </div>
+    <div class="vec-row">
+      <span class="vec-label">① 平均を引く<br>(x - μ)</span>
+      <div class="vec-cells" id="lnCentered"></div>
+      <span class="vec-stat" id="lnCenteredStat"></span>
+    </div>
+    <div class="vec-row">
+      <span class="vec-label">② 分散で割る<br>(x - μ) / σ</span>
+      <div class="vec-cells" id="lnNormed"></div>
+      <span class="vec-stat" id="lnNormedStat"></span>
+    </div>
+    <div class="vec-row">
+      <span class="vec-label">③ γ, β で調整<br>γ·z + β</span>
+      <div class="vec-cells" id="lnFinal"></div>
+      <span class="vec-stat" id="lnFinalStat"></span>
+    </div>
+
+    <div class="note">
+      <span class="label">操作:</span> スライダーで入力のばらつきを変えてみてください。
+      入力がどれだけ大きくても/小さくても、② の段階で <strong>平均 0・分散 1</strong> に揃うのが分かります。
+      γ と β はその後、学習で「ちょうど良いスケール/位置」に戻すための自由度です。
+    </div>
+
+    <h3>なぜ必要? — 2つの理由</h3>
+
+    <div class="note">
+      <span class="label">理由 1: 数値スケールが安定する</span>
+      <p style="margin: 6px 0 0;">
+        残差接続で <code>F(x) + x</code> を繰り返すと、層を通るたびに値が雪だるま式に <strong>大きくなったり小さくなったりしがち</strong>。
+        LayerNorm で毎層リセットすることで、どの層でも入力スケールが一定 → 学習が安定。
+      </p>
+    </div>
+
+    <div class="note">
+      <span class="label">理由 2: 学習が速い</span>
+      <p style="margin: 6px 0 0;">
+        各層への入力分布が安定すると、勾配のスケールも安定 → 学習率を大きくでき、収束が速くなります。
+      </p>
+    </div>
+
+    <h3>BatchNorm との違い (補足)</h3>
+    <div class="panel" style="background: var(--panel-2);">
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+        <div>
+          <strong style="color: var(--orange)">BatchNorm</strong>
+          <p style="font-size: 13px; color: var(--muted); margin: 6px 0;">
+            <strong>バッチ方向</strong>で正規化。<br>
+            (同じ次元を、バッチ内の複数サンプルで平均する)
+          </p>
+          <div class="warn" style="margin-top: 8px;">
+            <span class="label">問題:</span> 系列長が可変な NLP では使いにくい。バッチサイズに依存。
+          </div>
+        </div>
+        <div>
+          <strong style="color: var(--green)">LayerNorm</strong>
+          <p style="font-size: 13px; color: var(--muted); margin: 6px 0;">
+            <strong>特徴量方向</strong>で正規化。<br>
+            (1 トークンの d 次元ベクトル内で平均する)
+          </p>
+          <div class="note" style="margin-top: 8px;">
+            <span class="label">利点:</span> サンプルごとに独立、バッチサイズや系列長に依存しない → Transformer に最適。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== Section 3: 全体 ===================== -->
+  <h2>③ Transformer ブロック内での組み合わせ</h2>
+  <div class="panel">
+    <p>残差接続と LayerNorm は、Attention と FFN の <strong>両方</strong> に挟まる形で使われます:</p>
+
+    <div class="stage">
+      <svg width="600" height="540" viewBox="0 0 600 540">
+        <defs>
+          <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+          </marker>
+          <marker id="arr2-pink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#f778ba"/>
+          </marker>
+        </defs>
+
+        <!-- Input -->
+        <rect x="220" y="10" width="160" height="38" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+        <text x="300" y="34" text-anchor="middle" fill="#e6edf3" font-size="14" font-weight="600">入力 x</text>
+
+        <circle cx="300" cy="68" r="4" fill="#f778ba"/>
+        <line x1="300" y1="48" x2="300" y2="100" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+
+        <!-- Attention -->
+        <rect x="200" y="100" width="200" height="50" rx="8" fill="#1c2230" stroke="#ff9b3d" stroke-width="1.5"/>
+        <text x="300" y="130" text-anchor="middle" fill="#ff9b3d" font-size="14" font-weight="600">Self-Attention</text>
+
+        <line x1="300" y1="150" x2="300" y2="180" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+
+        <!-- + -->
+        <circle cx="300" cy="195" r="16" fill="#1c2230" stroke="#f778ba" stroke-width="2"/>
+        <text x="300" y="201" text-anchor="middle" fill="#f778ba" font-size="18" font-weight="700">+</text>
+        <path d="M 300,68 Q 480,68 480,195 L 316,195" fill="none" stroke="#f778ba" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arr2-pink)"/>
+        <text x="510" y="135" text-anchor="middle" fill="#f778ba" font-size="11">残差①</text>
+
+        <line x1="300" y1="211" x2="300" y2="235" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+
+        <!-- LayerNorm 1 -->
+        <rect x="200" y="235" width="200" height="38" rx="8" fill="#1c2230" stroke="#3fb950" stroke-width="1.5"/>
+        <text x="300" y="259" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="600">LayerNorm</text>
+
+        <circle cx="300" cy="293" r="4" fill="#f778ba"/>
+        <line x1="300" y1="273" x2="300" y2="325" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+
+        <!-- FFN -->
+        <rect x="200" y="325" width="200" height="50" rx="8" fill="#1c2230" stroke="#58a6ff" stroke-width="1.5"/>
+        <text x="300" y="355" text-anchor="middle" fill="#58a6ff" font-size="14" font-weight="600">Feed-Forward</text>
+
+        <line x1="300" y1="375" x2="300" y2="405" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+
+        <!-- + -->
+        <circle cx="300" cy="420" r="16" fill="#1c2230" stroke="#f778ba" stroke-width="2"/>
+        <text x="300" y="426" text-anchor="middle" fill="#f778ba" font-size="18" font-weight="700">+</text>
+        <path d="M 300,293 Q 120,293 120,420 L 284,420" fill="none" stroke="#f778ba" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arr2-pink)"/>
+        <text x="90" y="360" text-anchor="middle" fill="#f778ba" font-size="11">残差②</text>
+
+        <line x1="300" y1="436" x2="300" y2="460" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+
+        <!-- LayerNorm 2 -->
+        <rect x="200" y="460" width="200" height="38" rx="8" fill="#1c2230" stroke="#3fb950" stroke-width="1.5"/>
+        <text x="300" y="484" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="600">LayerNorm</text>
+
+        <line x1="300" y1="498" x2="300" y2="518" stroke="#30363d" stroke-width="2" marker-end="url(#arr2)"/>
+        <text x="300" y="535" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="600">→ 次の層へ</text>
+      </svg>
+    </div>
+
+    <div class="note" style="margin-top: 20px;">
+      <span class="label">疑似コード:</span>
+      <pre style="background: var(--panel-2); padding: 12px; border-radius: 6px; font-size: 13px; margin-top: 8px;">
+def transformer_block(x):
+    # Attention sublayer
+    a = self_attention(x)
+    x = layer_norm(x + a)        # 残差① → LN①
+
+    # FFN sublayer
+    f = feed_forward(x)
+    x = layer_norm(x + f)        # 残差② → LN②
+
+    return x</pre>
+    </div>
+  </div>
+
+  <!-- ===================== Summary ===================== -->
+  <h2>まとめ</h2>
+  <div class="panel">
+    <ul class="lead-list">
+      <li><strong>残差接続:</strong> <code>y = F(x) + x</code> ─ 勾配のショートカットを作り、深い層でも学習可能にする</li>
+      <li><strong>LayerNorm:</strong> ベクトルを平均 0・分散 1 に揃える ─ 数値スケールを安定させ、学習を速くする</li>
+      <li>この 2 つは <strong>「Attention と FFN を深く積めるようにする土台」</strong>。これがないと 100 層スタックは学習が破綻する</li>
+      <li>Transformer ブロック = <strong>Attention + 残差 + LN  →  FFN + 残差 + LN</strong></li>
+    </ul>
+  </div>
+
+</div>
+
+<script>
+// =============== Gradient flow visualization ===============
+const N = 30; // layers
+let withResidual = true;
+const gradBars = document.getElementById("gradBars");
+function renderGradBars() {
+  gradBars.innerHTML = "";
+  for (let i=0;i<N;i++) {
+    const layer = N - i; // bar index from output (right) to input (left)
+    let grad;
+    if (withResidual) {
+      // gentle decay with residual
+      grad = 0.85 + 0.15 * Math.sin(i*0.4);
+    } else {
+      // exponential vanishing
+      grad = Math.pow(0.82, i);
+    }
+    const bar = document.createElement("div");
+    bar.className = "bar" + (grad < 0.2 ? " weak" : "");
+    bar.style.height = `${Math.max(grad * 100, 2)}%`;
+    if (i === 0 || i === N-1) {
+      const lbl = document.createElement("div");
+      lbl.className = "bar-label";
+      lbl.textContent = i === 0 ? "出力側" : "入力側";
+      bar.appendChild(lbl);
+    }
+    gradBars.appendChild(bar);
+  }
+}
+renderGradBars();
+document.getElementById("gradToggle").addEventListener("click", () => {
+  withResidual = !withResidual;
+  document.getElementById("gradMode").innerHTML = `現在: <strong style="color: ${withResidual ? 'var(--accent)' : 'var(--red)'}">残差${withResidual ? 'あり' : 'なし'}</strong> ─ 30 層の各層に届く勾配の大きさ`;
+  renderGradBars();
+});
+
+// =============== LayerNorm visualization ===============
+const D = 8; // vector dimension
+const baseVec = [0.6, -0.4, 1.2, 0.1, -0.8, 0.5, 0.9, -0.3];
+
+function makeCells(id) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  for (let i=0;i<D;i++) {
+    const c = document.createElement("div");
+    c.className = "vec-cell";
+    c.style.background = "#30363d";
+    c.textContent = "0";
+    el.appendChild(c);
+  }
+}
+["lnInput", "lnCentered", "lnNormed", "lnFinal"].forEach(makeCells);
+
+function colorFor(val, maxAbs) {
+  const v = Math.max(-1, Math.min(1, val / Math.max(maxAbs, 0.01)));
+  // Blue (negative) -> white -> orange (positive)
+  let r,g,b;
+  if (v >= 0) {
+    r = Math.round(255*v + 220*(1-v));
+    g = Math.round(155*v + 220*(1-v));
+    b = Math.round(61*v + 220*(1-v));
+  } else {
+    const u = -v;
+    r = Math.round(88*u + 220*(1-u));
+    g = Math.round(166*u + 220*(1-u));
+    b = Math.round(255*u + 220*(1-u));
+  }
+  return `rgb(${r},${g},${b})`;
+}
+
+function paintRow(id, vals) {
+  const cells = document.querySelectorAll(`#${id} .vec-cell`);
+  const maxAbs = Math.max(...vals.map(v => Math.abs(v)), 0.01);
+  vals.forEach((v, i) => {
+    cells[i].style.background = colorFor(v, maxAbs);
+    cells[i].textContent = v.toFixed(1);
+  });
+}
+
+function mean(v) { return v.reduce((a,b)=>a+b, 0) / v.length; }
+function variance(v, m) { return v.reduce((s,x)=>s + (x-m)*(x-m), 0) / v.length; }
+
+function updateLN() {
+  const scale = parseFloat(document.getElementById("scaleSlider").value);
+  const gamma = parseFloat(document.getElementById("gammaSlider").value);
+  const beta = parseFloat(document.getElementById("betaSlider").value);
+
+  document.getElementById("scaleValue").textContent = `×${scale.toFixed(1)}`;
+  document.getElementById("gammaValue").textContent = gamma.toFixed(1);
+  document.getElementById("betaValue").textContent = beta.toFixed(1);
+
+  const x = baseVec.map(v => v * scale);
+  const mu = mean(x);
+  const centered = x.map(v => v - mu);
+  const sigma2 = variance(x, mu);
+  const sigma = Math.sqrt(sigma2 + 1e-5);
+  const normed = centered.map(v => v / sigma);
+  const final = normed.map(v => gamma * v + beta);
+
+  paintRow("lnInput", x);
+  paintRow("lnCentered", centered);
+  paintRow("lnNormed", normed);
+  paintRow("lnFinal", final);
+
+  document.getElementById("lnInputStat").textContent = `μ=${mu.toFixed(2)}, σ=${sigma.toFixed(2)}`;
+  document.getElementById("lnCenteredStat").textContent = `μ=${mean(centered).toFixed(2)} (≈0)`;
+  document.getElementById("lnNormedStat").textContent = `μ≈0, σ≈1`;
+  document.getElementById("lnFinalStat").textContent = `μ≈${beta.toFixed(2)}, σ≈${gamma.toFixed(2)}`;
+}
+["scaleSlider","gammaSlider","betaSlider"].forEach(id => {
+  document.getElementById(id).addEventListener("input", updateLN);
+});
+updateLN();
+
+</script>
+</body>
+</html>

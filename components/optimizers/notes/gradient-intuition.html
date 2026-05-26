@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>勾配とは何か — インタラクティブ可視化</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #1a1d24;
+    --border: #2a2f3a;
+    --text: #e8eaf0;
+    --muted: #8a92a3;
+    --accent: #5aa9ff;
+    --accent2: #ffb84d;
+    --green: #5acf95;
+    --red: #ff6e6e;
+    --purple: #b58aff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif;
+    padding: 16px;
+  }
+  h1 { margin: 0 0 4px; font-size: 1.4rem; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 18px; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+  .panel h2 {
+    margin: 0 0 4px;
+    font-size: 1rem;
+    color: var(--accent);
+    letter-spacing: 0.02em;
+  }
+  .panel .desc {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-bottom: 10px;
+    line-height: 1.5;
+  }
+  .panel .note {
+    font-size: 0.75rem;
+    color: var(--muted);
+    margin-top: 6px;
+    line-height: 1.5;
+  }
+
+  canvas { display: block; background: #0a0d12; border-radius: 6px; width: 100%; }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .stat {
+    background: #0a0d12;
+    border-radius: 4px;
+    padding: 6px;
+    text-align: center;
+  }
+  .stat .v { font-size: 1.1rem; font-weight: bold; color: var(--accent2); font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; }
+
+  /* Weight matrix heatmap */
+  .matrix-wrap { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+  .matrix-block { flex: 1; min-width: 200px; }
+  .matrix-title { font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; }
+  .matrix {
+    display: grid;
+    gap: 1px;
+    background: #0a0d12;
+    padding: 4px;
+    border-radius: 4px;
+  }
+  .matrix .cell {
+    aspect-ratio: 1;
+    border-radius: 2px;
+    cursor: pointer;
+    position: relative;
+    font-size: 0.55rem;
+    color: rgba(255,255,255,0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: ui-monospace, monospace;
+    transition: transform 0.1s;
+  }
+  .matrix .cell:hover { transform: scale(1.15); z-index: 2; box-shadow: 0 0 0 2px white; }
+  .matrix .cell.selected { outline: 2px solid var(--accent2); z-index: 1; }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin-top: 6px;
+    justify-content: center;
+  }
+  .legend .swatch { width: 18px; height: 12px; border-radius: 2px; }
+
+  .cell-detail {
+    background: #0a0d12;
+    border-radius: 4px;
+    padding: 8px;
+    margin-top: 8px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.78rem;
+    min-height: 90px;
+  }
+  .cell-detail .label { color: var(--muted); }
+  .cell-detail .value { color: var(--accent2); }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-top: 10px;
+  }
+  button {
+    background: #2a2f3a;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  button:hover { background: #3a4050; }
+  button.primary { background: var(--accent); color: #0a0d12; border: none; font-weight: bold; }
+  button.primary:hover { background: #7abeff; }
+  button.danger { background: #4a2a2f; }
+  input[type="range"] { width: 100%; }
+
+  /* Tag chips */
+  .chip {
+    display: inline-block;
+    background: #2a2f3a;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+  .chip.warn { background: #4a2a2f; color: var(--red); }
+  .chip.good { background: #1a3a2a; color: var(--green); }
+  .chip.steep { background: #4a3a1a; color: var(--accent2); }
+</style>
+</head>
+<body>
+
+<h1>勾配 (Gradient) とは何か — 直感的可視化</h1>
+<div class="subtitle">
+  各重みごとに 1 個ある「loss を減らすための方向と大きさ」。
+  4 つの視点で正体を見ます。
+</div>
+
+<div class="grid">
+
+  <!-- ============================================================ -->
+  <!-- Panel A: 1D Loss Curve — 勾配 = 接線の傾き                  -->
+  <!-- ============================================================ -->
+  <div class="panel">
+    <h2>① 勾配 = loss 曲面の接線の傾き</h2>
+    <div class="desc">
+      重み W が 1 個だけの世界での loss。曲線上の<strong>点をドラッグ</strong>すると、その位置での
+      接線 (= 勾配) が変わります。<strong>急なほど勾配の絶対値が大きい</strong>。
+    </div>
+    <canvas id="curveCanvas" width="600" height="280"></canvas>
+    <div class="stat-row">
+      <div class="stat"><div class="v" id="curW">0.00</div><div class="l">現在の W</div></div>
+      <div class="stat"><div class="v" id="curL">0.00</div><div class="l">loss(W)</div></div>
+      <div class="stat"><div class="v" id="curG">0.00</div><div class="l">勾配 ∂L/∂W</div></div>
+    </div>
+    <div class="controls">
+      <select id="curveSel" style="background:#2a2f3a;color:var(--text);border:1px solid var(--border);padding:4px;border-radius:3px;">
+        <option value="quad">放物線 L = W²/2 (典型的な loss)</option>
+        <option value="quad_off">放物線 (谷が右側 W=3)</option>
+        <option value="sharp">鋭い谷 L = |W|·5 + W²/4 (急峻)</option>
+        <option value="flat">平坦谷 L = W²/20 (なだらか)</option>
+        <option value="double">2 つの谷 (非凸)</option>
+      </select>
+      <button id="stepDown">▼ W を勾配の逆向きに動かす (= 学習 1 step)</button>
+    </div>
+    <div class="note">
+      ★ 勾配が <strong>正</strong> なら「W を増やすと loss が増える」→ optimizer は W を<strong>減らす</strong>
+      / 勾配が <strong>負</strong> ならその逆 / 勾配 ≈ <strong>0</strong> なら「動かす必要なし」 (谷底か鞍点)
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- Panel B: 2D Weight Matrix — 各セルごとに 1 個の勾配          -->
+  <!-- ============================================================ -->
+  <div class="panel">
+    <h2>② 重み行列の勾配 — セルごとに 1 個</h2>
+    <div class="desc">
+      <code>Dense(5, 5)</code> の重み W (5×5 = 25 個) と、その勾配 ∂L/∂W (同じ形)。
+      色 = 値、濃い = 絶対値大 (急)、薄い = 絶対値小 (ゆるい)。<strong>セルをクリック</strong>すると詳細表示。
+    </div>
+    <div class="matrix-wrap">
+      <div class="matrix-block">
+        <div class="matrix-title">params["W"] (重み)</div>
+        <div id="matW" class="matrix" style="grid-template-columns: repeat(5, 1fr);"></div>
+      </div>
+      <div class="matrix-block">
+        <div class="matrix-title">grads["W"] (勾配 ∂L/∂W)</div>
+        <div id="matG" class="matrix" style="grid-template-columns: repeat(5, 1fr);"></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span>負 (W↑で loss↓ → W を増やすべき)</span>
+      <span class="swatch" style="background: #5aa9ff;"></span>
+      <span class="swatch" style="background: #2a2f3a;"></span>
+      <span class="swatch" style="background: #ff6e6e;"></span>
+      <span>正 (W↑で loss↑ → W を減らすべき)</span>
+    </div>
+    <div class="cell-detail" id="cellDetail">
+      <span class="label">セルをクリックすると詳細が表示されます。</span>
+    </div>
+    <div class="stat-row">
+      <div class="stat"><div class="v" id="gMax">0.00</div><div class="l">max |grad|</div></div>
+      <div class="stat"><div class="v" id="gMean">0.00</div><div class="l">mean |grad|</div></div>
+      <div class="stat"><div class="v" id="gNorm">0.00</div><div class="l">‖grad‖₂ (L2ノルム)</div></div>
+    </div>
+    <div class="controls">
+      <button id="regen">↻ 新しい勾配を生成 (大規模)</button>
+      <button id="regenSmall">小さい勾配を生成 (学習進行後の状態)</button>
+      <button id="step1">W -= lr · grad (1 step 更新)</button>
+    </div>
+    <div class="note">
+      実際の Network では <code>Dense(64, 32)</code> なら 64×32 = 2,048 個の勾配。ここでは見やすさのため 5×5。
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- Panel C: 勾配ノルムの時系列 — 学習中の典型挙動                -->
+  <!-- ============================================================ -->
+  <div class="panel">
+    <h2>③ 学習中、勾配ノルムはどう変化するか</h2>
+    <div class="desc">
+      ミニ MLP を実際に学習させて、各 step での <strong>‖∇W‖₂ (勾配の大きさ)</strong> を時系列で表示。
+      正常な学習では <strong>「初期は大きい → 谷に近づくにつれ小さくなる」</strong>。
+    </div>
+    <canvas id="normCanvas" width="600" height="200"></canvas>
+    <div class="stat-row">
+      <div class="stat"><div class="v" id="stepNo">0</div><div class="l">Step</div></div>
+      <div class="stat"><div class="v" id="lossNo">-</div><div class="l">Loss</div></div>
+      <div class="stat"><div class="v" id="normNo">-</div><div class="l">‖∇W‖₂</div></div>
+    </div>
+    <div class="controls">
+      <button id="trainPlay" class="primary">▶ 学習開始</button>
+      <button id="trainStep">1 step</button>
+      <button id="trainReset" class="danger">↻ Reset</button>
+    </div>
+    <div class="note">
+      <span class="chip warn">‖∇W‖ > 100</span> 勾配爆発の危険 (NaN になる) /
+      <span class="chip warn">‖∇W‖ &lt; 1e-6</span> 勾配消失 (学習進まず) /
+      <span class="chip good">中程度で徐々に減衰</span> 健全な学習
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- Panel D: 同じ勾配でも optimizer で歩幅が違う                 -->
+  <!-- ============================================================ -->
+  <div class="panel">
+    <h2>④ 同じ勾配でも optimizer で歩幅が違う</h2>
+    <div class="desc">
+      勾配 <code>g</code> をスライダーで変えると、SGD / Adam の歩幅 (= 1 step での W の変化量) が
+      どう変わるかを比較。<strong>SGD は g に比例、Adam はほぼ一定</strong>。
+    </div>
+    <div style="margin: 8px 0;">
+      <div style="font-size: 0.8rem; color: var(--muted); display: flex; justify-content: space-between;">
+        <span>勾配 g</span>
+        <span id="gradVal" style="color: var(--accent2); font-family: monospace;">1.0</span>
+      </div>
+      <input type="range" id="gradSlider" min="-3" max="3" step="0.05" value="0">
+      <div style="font-size: 0.7rem; color: var(--muted); display: flex; justify-content: space-between;">
+        <span>10⁻³</span><span>10⁻²</span><span>10⁻¹</span><span>1</span><span>10</span><span>100</span><span>1000</span>
+      </div>
+    </div>
+    <canvas id="stepCanvas" width="600" height="220"></canvas>
+    <div class="stat-row">
+      <div class="stat"><div class="v" id="sgdStep">0.00</div><div class="l">SGD 歩幅 (lr=0.01)</div></div>
+      <div class="stat"><div class="v" id="adamStep">0.00</div><div class="l">Adam 歩幅 (lr=0.001)</div></div>
+      <div class="stat"><div class="v" id="ratio">0.00</div><div class="l">SGD ÷ Adam 比</div></div>
+    </div>
+    <div class="note">
+      Adam は内部で <code>g / √(g²) ≈ ±1</code> と正規化するので、勾配がいくら大きくても歩幅は ≈ lr に収まる。
+      → 「層ごとに勾配スケールが違う NN でも全層が同じペースで更新される」のが Adam の強み。
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- Panel E: Weight Decay (L2) — バネで原点に引き戻す            -->
+  <!-- ============================================================ -->
+  <div class="panel" style="grid-column: 1 / -1;">
+    <h2>⑤ Weight Decay (L2 正則化) — バネで原点に引き戻す</h2>
+    <div class="desc">
+      2D の重み (W₁, W₂) で考える。<strong>データに合わせたい谷 (★ オレンジ)</strong> と
+      <strong>原点に戻りたい力 (★ 緑、L2 ペナルティ)</strong> のせめぎ合いで、最終的な収束先 (★ 紫) が決まる。
+      λ スライダーを動かすと収束先が原点側にずれるのが見える。
+    </div>
+    <div style="display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px;" id="wdGrid">
+      <div>
+        <canvas id="wdCanvas" width="500" height="500"></canvas>
+        <div style="margin-top: 8px;">
+          <div style="font-size: 0.8rem; color: var(--muted); display: flex; justify-content: space-between;">
+            <span>weight decay 係数 λ</span>
+            <span id="wdLambdaVal" style="color: var(--accent2); font-family: monospace;">0.00</span>
+          </div>
+          <input type="range" id="wdLambda" min="-3" max="2" step="0.05" value="-3">
+          <div style="font-size: 0.7rem; color: var(--muted); display: flex; justify-content: space-between;">
+            <span>0 (なし)</span><span>1e-2</span><span>0.1</span><span>1</span><span>10</span><span>100</span>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="wdPlay" class="primary">▶ 学習開始 (W がどこへ動くか見る)</button>
+          <button id="wdReset" class="danger">↻ Reset</button>
+        </div>
+      </div>
+      <div>
+        <div style="background: #0a0d12; border-radius: 4px; padding: 10px; font-size: 0.78rem; line-height: 1.7; font-family: ui-monospace, monospace;">
+          <div style="color: var(--muted); margin-bottom: 6px;">設定:</div>
+          <div>L<sub>data</sub>(W) = ½((W₁−3)² + (W₂−2)²)</div>
+          <div>L<sub>L2</sub>(W) = ½ λ (W₁² + W₂²)</div>
+          <div>L<sub>total</sub> = L<sub>data</sub> + L<sub>L2</sub></div>
+          <hr style="border-color: var(--border); margin: 8px 0;">
+          <div style="color: var(--muted); margin-bottom: 6px;">勾配:</div>
+          <div>∂L/∂W = (W − target) + λW</div>
+          <div style="color: var(--muted); padding-left: 12px;">↑ データ勾配</div>
+          <div style="color: var(--muted); padding-left: 12px;">　　　　　　↑ L2 ペナルティ勾配</div>
+          <hr style="border-color: var(--border); margin: 8px 0;">
+          <div style="color: var(--muted); margin-bottom: 6px;">収束先 (解析解):</div>
+          <div>W* = target / (1 + λ)</div>
+          <div style="font-size: 0.7rem; color: var(--muted); margin-top: 4px;">
+            λ = 0 → target そのまま<br>
+            λ = 1 → target の半分<br>
+            λ → ∞ → 原点 (0, 0)
+          </div>
+        </div>
+        <div class="stat-row" style="grid-template-columns: 1fr 1fr; margin-top: 12px;">
+          <div class="stat"><div class="v" id="wdW1">-2.50</div><div class="l">現在の W₁</div></div>
+          <div class="stat"><div class="v" id="wdW2">-2.00</div><div class="l">現在の W₂</div></div>
+          <div class="stat"><div class="v" id="wdConvW1">3.00</div><div class="l">理論収束 W₁*</div></div>
+          <div class="stat"><div class="v" id="wdConvW2">2.00</div><div class="l">理論収束 W₂*</div></div>
+          <div class="stat"><div class="v" id="wdNorm">3.91</div><div class="l">‖W‖ (重みの大きさ)</div></div>
+          <div class="stat"><div class="v" id="wdLoss">12.50</div><div class="l">total loss</div></div>
+        </div>
+        <div class="note" style="margin-top: 12px;">
+          <span class="chip good">λ 小</span> データに完璧フィット (収束先 ≈ ★オレンジ) → 過学習リスク<br>
+          <span class="chip steep">λ 中</span> バランス取れた解 (収束先が原点寄りにずれる) → 汎化↑<br>
+          <span class="chip warn">λ 大</span> 重みが 0 に潰れる (収束先 ≈ 原点) → under-fit
+        </div>
+      </div>
+    </div>
+    <div class="note" style="margin-top: 10px;">
+      ★ <strong>キャンバスをクリック</strong>すると W を任意の位置にリセット可能。等高線は「同じ loss の場所」。<br>
+      ★ 動いている矢印: <span style="color:#ff6e6e;">赤=データ勾配 (target に引き寄せる力)</span> +
+      <span style="color:#5acf95;">緑=L2 勾配 (原点に引き戻す力)</span> = <span style="color:#b58aff;">紫=合成勾配 (W が動く向き)</span>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+// Panel A: 1D loss curve with draggable point
+// ============================================================
+const curveCanvas = document.getElementById("curveCanvas");
+const curveSel = document.getElementById("curveSel");
+let curW = -2.5;
+
+const lossFuncs = {
+  quad:     { f: w => 0.5 * w * w,                       df: w => w,                 range: [-4, 4],  ymax: 8 },
+  quad_off: { f: w => 0.5 * (w - 3) ** 2,                df: w => w - 3,             range: [-4, 6],  ymax: 12 },
+  sharp:    { f: w => Math.abs(w) * 5 + 0.25 * w * w,    df: w => 5 * Math.sign(w) + 0.5 * w, range: [-3, 3], ymax: 18 },
+  flat:     { f: w => w * w / 20,                        df: w => w / 10,            range: [-6, 6],  ymax: 2 },
+  double:   { f: w => 0.05*Math.pow(w, 4) - 0.5*w*w + 2, df: w => 0.2*Math.pow(w, 3) - w, range: [-4, 4], ymax: 6 },
+};
+
+function drawCurve() {
+  const ctx = curveCanvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = curveCanvas.clientWidth, h = curveCanvas.clientHeight;
+  curveCanvas.width = w * dpr; curveCanvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const lf = lossFuncs[curveSel.value];
+  const [xMin, xMax] = lf.range;
+  const yMax = lf.ymax;
+
+  // 軸
+  ctx.strokeStyle = "#2a2f3a";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const yZero = h - 20;
+  ctx.moveTo(20, yZero); ctx.lineTo(w - 10, yZero);
+  ctx.moveTo(20, 10); ctx.lineTo(20, yZero);
+  ctx.stroke();
+
+  ctx.fillStyle = "#8a92a3";
+  ctx.font = "10px monospace";
+  ctx.fillText("loss", 24, 14);
+  ctx.fillText("W", w - 18, yZero - 4);
+
+  const xToPx = x => 20 + ((x - xMin) / (xMax - xMin)) * (w - 30);
+  const yToPx = y => yZero - (y / yMax) * (yZero - 10);
+
+  // 0 線
+  ctx.strokeStyle = "#1a3a2a";
+  ctx.beginPath(); ctx.moveTo(xToPx(0), 10); ctx.lineTo(xToPx(0), yZero); ctx.stroke();
+
+  // loss 曲線
+  ctx.strokeStyle = "#5aa9ff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const N = 200;
+  for (let i = 0; i <= N; i++) {
+    const x = xMin + (xMax - xMin) * i / N;
+    const y = Math.min(lf.f(x), yMax);
+    if (i === 0) ctx.moveTo(xToPx(x), yToPx(y));
+    else ctx.lineTo(xToPx(x), yToPx(y));
+  }
+  ctx.stroke();
+
+  // 現在の点
+  const wx = curW;
+  const wy = lf.f(wx);
+  const slope = lf.df(wx);
+  const px = xToPx(wx), py = yToPx(wy);
+
+  // 接線 (= 勾配)
+  ctx.strokeStyle = Math.abs(slope) > 3 ? "#ff6e6e" : Math.abs(slope) < 0.3 ? "#5acf95" : "#ffb84d";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  // 接線: y = wy + slope * (x - wx)
+  const dx = 1.2;
+  const lx = wx - dx, ly = wy + slope * (-dx);
+  const rx = wx + dx, ry = wy + slope * (dx);
+  ctx.moveTo(xToPx(lx), yToPx(ly));
+  ctx.lineTo(xToPx(rx), yToPx(ry));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 点
+  ctx.fillStyle = "#ffb84d";
+  ctx.beginPath();
+  ctx.arc(px, py, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#0a0d12"; ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 勾配方向の矢印 (W が動く方向)
+  ctx.strokeStyle = "#b58aff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const arrowDir = -Math.sign(slope);
+  const ax = px + arrowDir * 30;
+  ctx.moveTo(px, py); ctx.lineTo(ax, py);
+  ctx.stroke();
+  // 矢じり
+  ctx.beginPath();
+  ctx.moveTo(ax, py);
+  ctx.lineTo(ax - arrowDir * 6, py - 4);
+  ctx.lineTo(ax - arrowDir * 6, py + 4);
+  ctx.closePath();
+  ctx.fillStyle = "#b58aff";
+  ctx.fill();
+  ctx.fillStyle = "#b58aff";
+  ctx.fillText("W はこっちに動く", px + arrowDir * 30 + (arrowDir > 0 ? 4 : -90), py - 6);
+
+  document.getElementById("curW").textContent = curW.toFixed(2);
+  document.getElementById("curL").textContent = wy.toFixed(2);
+  document.getElementById("curG").textContent = slope.toFixed(2);
+}
+
+// ドラッグ操作
+let dragging = false;
+curveCanvas.addEventListener("mousedown", e => { dragging = true; updateFromMouse(e); });
+curveCanvas.addEventListener("mousemove", e => { if (dragging) updateFromMouse(e); });
+window.addEventListener("mouseup", () => dragging = false);
+curveCanvas.addEventListener("touchstart", e => { dragging = true; updateFromMouse(e.touches[0]); });
+curveCanvas.addEventListener("touchmove", e => { if (dragging) { updateFromMouse(e.touches[0]); e.preventDefault(); } }, { passive: false });
+window.addEventListener("touchend", () => dragging = false);
+
+function updateFromMouse(e) {
+  const rect = curveCanvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const w = curveCanvas.clientWidth;
+  const lf = lossFuncs[curveSel.value];
+  const [xMin, xMax] = lf.range;
+  curW = xMin + ((x - 20) / (w - 30)) * (xMax - xMin);
+  curW = Math.max(xMin + 0.1, Math.min(xMax - 0.1, curW));
+  drawCurve();
+}
+
+curveSel.addEventListener("change", () => { curW = -2; drawCurve(); });
+document.getElementById("stepDown").addEventListener("click", () => {
+  const lf = lossFuncs[curveSel.value];
+  const lr = 0.2;
+  curW -= lr * lf.df(curW);
+  drawCurve();
+});
+
+drawCurve();
+
+// ============================================================
+// Panel B: 5x5 weight matrix + gradient heatmap
+// ============================================================
+const matW = document.getElementById("matW");
+const matG = document.getElementById("matG");
+const cellDetail = document.getElementById("cellDetail");
+let weights = new Float32Array(25);
+let grads = new Float32Array(25);
+let selected = -1;
+
+function randomNormal(scale) {
+  return Math.sqrt(-2 * Math.log(Math.random() + 1e-9)) * Math.cos(2 * Math.PI * Math.random()) * scale;
+}
+
+function regenWeights() {
+  for (let i = 0; i < 25; i++) weights[i] = randomNormal(0.5);
+}
+
+function regenGrads(big) {
+  const s = big ? 1.5 : 0.05;
+  for (let i = 0; i < 25; i++) grads[i] = randomNormal(s);
+}
+
+function colorFor(v, scale) {
+  // 負 = blue, 正 = red, 大きいほど濃い
+  const t = Math.max(-1, Math.min(1, v / scale));
+  if (t >= 0) {
+    const c = Math.floor(60 + 195 * t);
+    return `rgb(${c}, ${Math.max(40, 60 - 30*t)}, ${Math.max(40, 60 - 30*t)})`;
+  } else {
+    const c = Math.floor(60 + 195 * (-t));
+    return `rgb(${Math.max(40, 60 + 30*t)}, ${Math.max(60, 100 + 50*t)}, ${c})`;
+  }
+}
+
+function renderMatrix() {
+  matW.innerHTML = "";
+  matG.innerHTML = "";
+  const wScale = Math.max(0.01, ...weights.map(Math.abs));
+  const gScale = Math.max(0.01, ...grads.map(Math.abs));
+
+  for (let i = 0; i < 25; i++) {
+    const wCell = document.createElement("div");
+    wCell.className = "cell" + (i === selected ? " selected" : "");
+    wCell.style.background = colorFor(weights[i], wScale);
+    wCell.textContent = weights[i].toFixed(2);
+    wCell.addEventListener("click", () => { selected = i; renderMatrix(); updateCellDetail(); });
+    matW.appendChild(wCell);
+
+    const gCell = document.createElement("div");
+    gCell.className = "cell" + (i === selected ? " selected" : "");
+    gCell.style.background = colorFor(grads[i], gScale);
+    gCell.textContent = grads[i].toFixed(2);
+    gCell.addEventListener("click", () => { selected = i; renderMatrix(); updateCellDetail(); });
+    matG.appendChild(gCell);
+  }
+
+  // stats
+  const absG = grads.map(Math.abs);
+  const maxG = Math.max(...absG);
+  const meanG = absG.reduce((a,b)=>a+b,0) / 25;
+  const normG = Math.sqrt(grads.reduce((a,b)=>a+b*b, 0));
+  document.getElementById("gMax").textContent = maxG.toFixed(3);
+  document.getElementById("gMean").textContent = meanG.toFixed(3);
+  document.getElementById("gNorm").textContent = normG.toFixed(3);
+}
+
+function updateCellDetail() {
+  if (selected < 0) {
+    cellDetail.innerHTML = '<span class="label">セルをクリックすると詳細が表示されます。</span>';
+    return;
+  }
+  const row = Math.floor(selected / 5), col = selected % 5;
+  const w = weights[selected], g = grads[selected];
+  const dir = g > 0 ? "減らす" : g < 0 ? "増やす" : "動かさない";
+  const mag = Math.abs(g) > 1 ? "急 (大股で更新)" : Math.abs(g) > 0.1 ? "中程度" : "ゆるい (小股で更新)";
+  const newW = w - 0.1 * g;  // lr=0.1 想定
+  cellDetail.innerHTML = `
+    <div><span class="label">セル:</span> <span class="value">W[${row}][${col}]</span></div>
+    <div><span class="label">現在の重み:</span> <span class="value">${w.toFixed(4)}</span></div>
+    <div><span class="label">勾配 ∂L/∂W:</span> <span class="value">${g.toFixed(4)}</span> <span class="chip ${Math.abs(g)>1?'warn':Math.abs(g)<0.1?'good':'steep'}">${mag}</span></div>
+    <div><span class="label">→ SGD (lr=0.1) で更新後:</span> <span class="value">${newW.toFixed(4)}</span></div>
+    <div><span class="label">意味:</span> 「W[${row}][${col}] を 1 増やすと loss が <span class="value">${g.toFixed(2)}</span> 変わる」 → optimizer は W を ${dir}方向に動かす</div>
+  `;
+}
+
+document.getElementById("regen").addEventListener("click", () => { regenGrads(true); renderMatrix(); updateCellDetail(); });
+document.getElementById("regenSmall").addEventListener("click", () => { regenGrads(false); renderMatrix(); updateCellDetail(); });
+document.getElementById("step1").addEventListener("click", () => {
+  const lr = 0.1;
+  for (let i = 0; i < 25; i++) weights[i] -= lr * grads[i];
+  renderMatrix(); updateCellDetail();
+});
+
+regenWeights();
+regenGrads(true);
+renderMatrix();
+
+// ============================================================
+// Panel C: Mini MLP training — gradient norm over time
+// ============================================================
+const normCanvas = document.getElementById("normCanvas");
+let trainState = null;
+let trainPlaying = false;
+let trainTimer = null;
+
+function initTrain() {
+  // 簡易: 8 次元 in, 4 hidden, 3 クラス
+  const IN = 8, H = 4, OUT = 3;
+  const W1 = new Float32Array(IN * H);
+  const b1 = new Float32Array(H);
+  const W2 = new Float32Array(H * OUT);
+  const b2 = new Float32Array(OUT);
+  for (let i = 0; i < W1.length; i++) W1[i] = randomNormal(Math.sqrt(2/IN));
+  for (let i = 0; i < W2.length; i++) W2[i] = randomNormal(Math.sqrt(2/H));
+
+  // データ: 3 クラスのガウス雲
+  const X = [], T = [];
+  for (let c = 0; c < OUT; c++) {
+    const center = new Float32Array(IN);
+    for (let j = 0; j < IN; j++) center[j] = randomNormal(2);
+    for (let s = 0; s < 30; s++) {
+      const x = new Float32Array(IN);
+      for (let j = 0; j < IN; j++) x[j] = center[j] + randomNormal(1);
+      X.push(x);
+      T.push(c);
+    }
+  }
+
+  trainState = { W1, b1, W2, b2, IN, H, OUT, X, T, step: 0, lossHist: [], normHist: [] };
+}
+
+function trainStep() {
+  const s = trainState;
+  const BATCH = 16;
+  const xb = new Float32Array(BATCH * s.IN);
+  const tb = new Int32Array(BATCH);
+  for (let i = 0; i < BATCH; i++) {
+    const idx = Math.floor(Math.random() * s.X.length);
+    for (let j = 0; j < s.IN; j++) xb[i * s.IN + j] = s.X[idx][j];
+    tb[i] = s.T[idx];
+  }
+
+  // forward
+  const z1 = new Float32Array(BATCH * s.H);
+  for (let i = 0; i < BATCH; i++)
+    for (let j = 0; j < s.H; j++) {
+      let v = s.b1[j];
+      for (let k = 0; k < s.IN; k++) v += xb[i * s.IN + k] * s.W1[k * s.H + j];
+      z1[i * s.H + j] = v;
+    }
+  const h1 = new Float32Array(z1.length);
+  const mask = new Uint8Array(z1.length);
+  for (let i = 0; i < z1.length; i++) { if (z1[i] > 0) { h1[i] = z1[i]; mask[i] = 1; } }
+
+  const z2 = new Float32Array(BATCH * s.OUT);
+  for (let i = 0; i < BATCH; i++)
+    for (let j = 0; j < s.OUT; j++) {
+      let v = s.b2[j];
+      for (let k = 0; k < s.H; k++) v += h1[i * s.H + k] * s.W2[k * s.OUT + j];
+      z2[i * s.OUT + j] = v;
+    }
+
+  // softmax + loss
+  const y = new Float32Array(z2.length);
+  let loss = 0;
+  for (let i = 0; i < BATCH; i++) {
+    let mx = -Infinity;
+    for (let j = 0; j < s.OUT; j++) mx = Math.max(mx, z2[i * s.OUT + j]);
+    let sum = 0;
+    for (let j = 0; j < s.OUT; j++) { y[i * s.OUT + j] = Math.exp(z2[i * s.OUT + j] - mx); sum += y[i * s.OUT + j]; }
+    for (let j = 0; j < s.OUT; j++) y[i * s.OUT + j] /= sum;
+    loss -= Math.log(y[i * s.OUT + tb[i]] + 1e-7);
+  }
+  loss /= BATCH;
+
+  // backward
+  const dz2 = new Float32Array(BATCH * s.OUT);
+  for (let i = 0; i < BATCH; i++) {
+    for (let j = 0; j < s.OUT; j++) dz2[i * s.OUT + j] = y[i * s.OUT + j] / BATCH;
+    dz2[i * s.OUT + tb[i]] -= 1 / BATCH;
+  }
+  const dW2 = new Float32Array(s.H * s.OUT);
+  for (let i = 0; i < BATCH; i++)
+    for (let j = 0; j < s.H; j++)
+      for (let k = 0; k < s.OUT; k++)
+        dW2[j * s.OUT + k] += h1[i * s.H + j] * dz2[i * s.OUT + k];
+  const db2 = new Float32Array(s.OUT);
+  for (let i = 0; i < BATCH; i++) for (let j = 0; j < s.OUT; j++) db2[j] += dz2[i * s.OUT + j];
+  const dh1 = new Float32Array(BATCH * s.H);
+  for (let i = 0; i < BATCH; i++)
+    for (let j = 0; j < s.H; j++) {
+      let v = 0;
+      for (let k = 0; k < s.OUT; k++) v += dz2[i * s.OUT + k] * s.W2[j * s.OUT + k];
+      dh1[i * s.H + j] = v * mask[i * s.H + j];
+    }
+  const dW1 = new Float32Array(s.IN * s.H);
+  for (let i = 0; i < BATCH; i++)
+    for (let j = 0; j < s.IN; j++)
+      for (let k = 0; k < s.H; k++)
+        dW1[j * s.H + k] += xb[i * s.IN + j] * dh1[i * s.H + k];
+  const db1 = new Float32Array(s.H);
+  for (let i = 0; i < BATCH; i++) for (let j = 0; j < s.H; j++) db1[j] += dh1[i * s.H + j];
+
+  // gradient norm
+  let normSq = 0;
+  for (const g of [dW1, dW2]) for (let i = 0; i < g.length; i++) normSq += g[i] * g[i];
+  const gradNorm = Math.sqrt(normSq);
+
+  // SGD update
+  const lr = 0.05;
+  for (let i = 0; i < s.W1.length; i++) s.W1[i] -= lr * dW1[i];
+  for (let i = 0; i < s.b1.length; i++) s.b1[i] -= lr * db1[i];
+  for (let i = 0; i < s.W2.length; i++) s.W2[i] -= lr * dW2[i];
+  for (let i = 0; i < s.b2.length; i++) s.b2[i] -= lr * db2[i];
+
+  s.step++;
+  s.lossHist.push(loss);
+  s.normHist.push(gradNorm);
+
+  document.getElementById("stepNo").textContent = s.step;
+  document.getElementById("lossNo").textContent = loss.toFixed(3);
+  document.getElementById("normNo").textContent = gradNorm.toFixed(3);
+}
+
+function drawNormChart() {
+  const ctx = normCanvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = normCanvas.clientWidth, h = normCanvas.clientHeight;
+  normCanvas.width = w * dpr; normCanvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  if (!trainState || trainState.normHist.length === 0) {
+    ctx.fillStyle = "#8a92a3"; ctx.font = "12px monospace";
+    ctx.fillText("「学習開始」を押すと勾配ノルムの変化が見られます", 20, h / 2);
+    return;
+  }
+
+  const data = trainState.normHist.slice(-300);
+  const loss = trainState.lossHist.slice(-300);
+  const padding = 30;
+
+  // y 軸: log scale
+  let logMin = Infinity, logMax = -Infinity;
+  for (const v of data) { const lv = Math.log10(Math.max(v, 1e-9)); logMin = Math.min(logMin, lv); logMax = Math.max(logMax, lv); }
+  if (logMax - logMin < 0.5) { logMax = logMin + 0.5; }
+  // 余白
+  logMin -= 0.2; logMax += 0.2;
+
+  // 危険ゾーン
+  const logExplode = Math.log10(100);
+  const logVanish = Math.log10(1e-6);
+  const yToPx = lv => h - padding - (lv - logMin) / (logMax - logMin) * (h - padding * 1.5);
+
+  if (logExplode >= logMin && logExplode <= logMax) {
+    ctx.fillStyle = "rgba(255, 110, 110, 0.1)";
+    ctx.fillRect(padding, padding * 0.5, w - padding * 1.5, yToPx(logExplode) - padding * 0.5);
+  }
+  if (logVanish >= logMin && logVanish <= logMax) {
+    ctx.fillStyle = "rgba(255, 110, 110, 0.1)";
+    ctx.fillRect(padding, yToPx(logVanish), w - padding * 1.5, h - padding - yToPx(logVanish));
+  }
+
+  // 軸
+  ctx.strokeStyle = "#2a2f3a"; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padding, padding * 0.5); ctx.lineTo(padding, h - padding);
+  ctx.moveTo(padding, h - padding); ctx.lineTo(w - padding * 0.5, h - padding);
+  ctx.stroke();
+
+  // ラベル
+  ctx.fillStyle = "#8a92a3"; ctx.font = "10px monospace";
+  ctx.fillText("‖∇W‖", 4, padding * 0.5 + 4);
+  ctx.fillText("step", w - 30, h - padding + 12);
+  for (let lv = Math.ceil(logMin); lv <= Math.floor(logMax); lv++) {
+    const y = yToPx(lv);
+    ctx.fillStyle = "#8a92a3"; ctx.fillText("10^" + lv, 4, y + 3);
+    ctx.strokeStyle = "#1a1d24"; ctx.beginPath(); ctx.moveTo(padding, y); ctx.lineTo(w - padding, y); ctx.stroke();
+  }
+
+  // 勾配ノルム
+  ctx.strokeStyle = "#5aa9ff"; ctx.lineWidth = 2;
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = padding + (i / Math.max(1, data.length - 1)) * (w - padding * 1.5);
+    const y = yToPx(Math.log10(Math.max(v, 1e-9)));
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+document.getElementById("trainPlay").addEventListener("click", () => {
+  if (!trainState) initTrain();
+  trainPlaying = !trainPlaying;
+  document.getElementById("trainPlay").textContent = trainPlaying ? "❚❚ 停止" : "▶ 学習開始";
+  if (trainPlaying) tick();
+});
+function tick() {
+  if (!trainPlaying) return;
+  for (let i = 0; i < 3; i++) trainStep();
+  drawNormChart();
+  trainTimer = setTimeout(tick, 30);
+}
+document.getElementById("trainStep").addEventListener("click", () => {
+  if (!trainState) initTrain();
+  trainStep(); drawNormChart();
+});
+document.getElementById("trainReset").addEventListener("click", () => {
+  trainPlaying = false; clearTimeout(trainTimer);
+  document.getElementById("trainPlay").textContent = "▶ 学習開始";
+  initTrain(); drawNormChart();
+  document.getElementById("stepNo").textContent = "0";
+  document.getElementById("lossNo").textContent = "-";
+  document.getElementById("normNo").textContent = "-";
+});
+
+initTrain();
+drawNormChart();
+
+// ============================================================
+// Panel D: SGD vs Adam step size comparison
+// ============================================================
+const stepCanvas = document.getElementById("stepCanvas");
+const gradSlider = document.getElementById("gradSlider");
+
+function drawStepCompare() {
+  const ctx = stepCanvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = stepCanvas.clientWidth, h = stepCanvas.clientHeight;
+  stepCanvas.width = w * dpr; stepCanvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const exp = parseFloat(gradSlider.value);
+  const g = Math.pow(10, exp);
+  document.getElementById("gradVal").textContent = g.toFixed(g < 0.01 ? 4 : g < 1 ? 3 : 2);
+
+  // SGD: step = lr * g
+  const sgdLr = 0.01;
+  const sgdStep = sgdLr * g;
+
+  // Adam (定常状態の近似): step ≈ lr (符号は g)
+  const adamLr = 0.001;
+  const adamStep = adamLr;  // sign(g) は省略
+
+  document.getElementById("sgdStep").textContent = sgdStep.toExponential(2);
+  document.getElementById("adamStep").textContent = adamStep.toExponential(2);
+  document.getElementById("ratio").textContent = (sgdStep / adamStep).toFixed(1);
+
+  // 描画: 横棒で歩幅を比較 (log scale)
+  const labels = ["SGD\nlr=0.01", "Adam\nlr=0.001"];
+  const steps = [sgdStep, adamStep];
+  const colors = ["#5aa9ff", "#5acf95"];
+
+  const barH = 50;
+  const startY = 50;
+  const maxLog = 2;     // 10^2 = 100
+  const minLog = -7;    // 10^-7
+  const xToPx = lv => 80 + ((lv - minLog) / (maxLog - minLog)) * (w - 100);
+
+  // x 軸 (log scale)
+  ctx.strokeStyle = "#2a2f3a"; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(80, h - 30); ctx.lineTo(w - 20, h - 30);
+  ctx.stroke();
+  ctx.fillStyle = "#8a92a3"; ctx.font = "10px monospace";
+  for (let lv = minLog; lv <= maxLog; lv++) {
+    const x = xToPx(lv);
+    ctx.strokeStyle = "#1a1d24";
+    ctx.beginPath(); ctx.moveTo(x, 20); ctx.lineTo(x, h - 30); ctx.stroke();
+    ctx.fillStyle = "#8a92a3";
+    ctx.fillText("10^" + lv, x - 12, h - 16);
+  }
+  ctx.fillStyle = "#ffb84d"; ctx.font = "11px monospace";
+  ctx.fillText("← 歩幅 (W の 1 step 変化量、log scale) →", w / 2 - 100, 14);
+
+  steps.forEach((s, i) => {
+    const lv = Math.log10(Math.max(s, 1e-9));
+    const x = xToPx(lv);
+    const y = startY + i * (barH + 10);
+
+    ctx.fillStyle = colors[i];
+    ctx.globalAlpha = 0.8;
+    ctx.fillRect(80, y, x - 80, barH - 10);
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif";
+    const lines = labels[i].split("\n");
+    lines.forEach((line, li) => ctx.fillText(line, 8, y + 18 + li * 14));
+
+    ctx.fillStyle = "#fff"; ctx.font = "11px monospace";
+    ctx.fillText(s.toExponential(2), x + 5, y + 22);
+  });
+
+  // 補足: 比率
+  ctx.fillStyle = "#8a92a3"; ctx.font = "10px monospace";
+  ctx.fillText("← grad=" + g.toExponential(2) + " のとき:  SGD は grad に比例、Adam は ≈ lr で一定 →", 80, h - 4);
+}
+
+gradSlider.addEventListener("input", drawStepCompare);
+drawStepCompare();
+
+// ============================================================
+// Panel E: Weight Decay 2D visualization
+// ============================================================
+const wdCanvas = document.getElementById("wdCanvas");
+const wdLambdaInput = document.getElementById("wdLambda");
+const wdTarget = { x: 3, y: 2 };  // data loss の最小点
+let wdW = { x: -2.5, y: -2 };     // 現在の W
+let wdPlaying = false;
+let wdTimer = null;
+
+function getLambda() {
+  // スライダーは log10(λ) を扱う。-3 → λ=0 (特別扱い)
+  const v = parseFloat(wdLambdaInput.value);
+  if (v <= -2.99) return 0;
+  return Math.pow(10, v);
+}
+
+function wdTotalLoss(x, y, lam) {
+  return 0.5 * ((x - wdTarget.x) ** 2 + (y - wdTarget.y) ** 2) + 0.5 * lam * (x*x + y*y);
+}
+
+function wdGradient(x, y, lam) {
+  return {
+    dataGx: x - wdTarget.x,
+    dataGy: y - wdTarget.y,
+    l2Gx: lam * x,
+    l2Gy: lam * y,
+  };
+}
+
+function drawWeightDecay() {
+  const ctx = wdCanvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = wdCanvas.clientWidth, h = wdCanvas.clientHeight;
+  wdCanvas.width = w * dpr; wdCanvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const lam = getLambda();
+  const xMin = -4, xMax = 6;
+  const yMin = -4, yMax = 6;
+  const xToPx = x => ((x - xMin) / (xMax - xMin)) * w;
+  const yToPx = y => h - ((y - yMin) / (yMax - yMin)) * h;
+
+  // 等高線 (合成 loss)
+  const cellSize = 4;
+  const xCells = Math.ceil(w / cellSize);
+  const yCells = Math.ceil(h / cellSize);
+  // 値の範囲を測る
+  let lmin = Infinity, lmax = -Infinity;
+  for (let i = 0; i < xCells; i++) {
+    const xv = xMin + (i / xCells) * (xMax - xMin);
+    for (let j = 0; j < yCells; j++) {
+      const yv = yMin + (j / yCells) * (yMax - yMin);
+      const v = wdTotalLoss(xv, yv, lam);
+      lmin = Math.min(lmin, v); lmax = Math.max(lmax, v);
+    }
+  }
+  // 等高線描画 (バンド方式)
+  const bands = 16;
+  for (let i = 0; i < xCells; i++) {
+    const xv = xMin + (i / xCells) * (xMax - xMin);
+    for (let j = 0; j < yCells; j++) {
+      const yv = yMin + (j / yCells) * (yMax - yMin);
+      const v = wdTotalLoss(xv, yv, lam);
+      const t = (v - lmin) / (lmax - lmin + 1e-9);
+      const band = Math.floor(t * bands) / bands;
+      const intensity = Math.floor(40 + band * 30);
+      const blue = Math.floor(60 + band * 80);
+      ctx.fillStyle = `rgb(${intensity}, ${intensity}, ${blue})`;
+      ctx.fillRect(i * cellSize, j * cellSize, cellSize, cellSize);
+    }
+  }
+
+  // 等高線の線 (重ね描き)
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+  ctx.lineWidth = 1;
+  for (let level = 0; level < bands; level++) {
+    // 簡易: 各レベルで cell 境界をなぞる代わりに、定数 loss の楕円を描く
+    // 合成 loss は (W-target)²/2 + λW²/2 = const → 楕円
+    // 解析的に難しいので skip。色のバンドだけで等高線表現。
+  }
+
+  // 軸
+  ctx.strokeStyle = "rgba(255,255,255,0.15)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(xToPx(0), 0); ctx.lineTo(xToPx(0), h);
+  ctx.moveTo(0, yToPx(0)); ctx.lineTo(w, yToPx(0));
+  ctx.stroke();
+
+  // ★1: データ最小点 (target)
+  const tx = xToPx(wdTarget.x), ty = yToPx(wdTarget.y);
+  ctx.fillStyle = "#ffb84d";
+  drawStar(ctx, tx, ty, 10);
+  ctx.fillStyle = "#ffb84d"; ctx.font = "11px sans-serif";
+  ctx.fillText("★ data 最小 (target)", tx + 14, ty - 6);
+
+  // ★2: 原点 (L2 が引き戻す先)
+  const ox = xToPx(0), oy = yToPx(0);
+  ctx.fillStyle = "#5acf95";
+  drawStar(ctx, ox, oy, 10);
+  ctx.fillStyle = "#5acf95"; ctx.font = "11px sans-serif";
+  ctx.fillText("★ 原点 (L2 が引く先)", ox + 14, oy + 16);
+
+  // ★3: 合成 loss の最小点 W* = target / (1+λ)
+  const convX = wdTarget.x / (1 + lam);
+  const convY = wdTarget.y / (1 + lam);
+  const cx = xToPx(convX), cy = yToPx(convY);
+  ctx.fillStyle = "#b58aff";
+  drawStar(ctx, cx, cy, 12);
+  ctx.fillStyle = "#b58aff"; ctx.font = "bold 11px sans-serif";
+  ctx.fillText(`★ 実際の収束先 (${convX.toFixed(2)}, ${convY.toFixed(2)})`, cx + 14, cy + 6);
+
+  // 現在の W の位置
+  const wx = xToPx(wdW.x), wy = yToPx(wdW.y);
+
+  // 勾配ベクトル: データ + L2 = 合成
+  const grad = wdGradient(wdW.x, wdW.y, lam);
+  const scale = 30 / Math.max(1, Math.sqrt(
+    (grad.dataGx + grad.l2Gx)**2 + (grad.dataGy + grad.l2Gy)**2
+  ));
+
+  // データ勾配 (赤、target から離れる方向の逆 = target へ向かう力 = -dataG)
+  drawArrow(ctx, wx, wy,
+    wx + (-grad.dataGx) * scale,
+    wy - (-grad.dataGy) * scale,  // canvas Y は反転
+    "#ff6e6e", 2);
+  // L2 勾配 (緑、原点に向かう力 = -l2G)
+  drawArrow(ctx, wx, wy,
+    wx + (-grad.l2Gx) * scale,
+    wy - (-grad.l2Gy) * scale,
+    "#5acf95", 2);
+  // 合成 (紫、optimizer が動かす方向 = -(dataG + l2G))
+  drawArrow(ctx, wx, wy,
+    wx + (-(grad.dataGx + grad.l2Gx)) * scale,
+    wy - (-(grad.dataGy + grad.l2Gy)) * scale,
+    "#b58aff", 3);
+
+  // W の点
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(wx, wy, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#0a0d12"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = "#000"; ctx.font = "bold 9px sans-serif";
+  ctx.fillText("W", wx - 4, wy + 3);
+
+  // 凡例
+  ctx.fillStyle = "rgba(0,0,0,0.5)";
+  ctx.fillRect(8, 8, 200, 70);
+  ctx.fillStyle = "#ff6e6e"; ctx.font = "10px monospace"; ctx.fillText("━ 赤: データ勾配 (→ target)", 14, 22);
+  ctx.fillStyle = "#5acf95"; ctx.fillText("━ 緑: L2 勾配 (→ 原点)", 14, 38);
+  ctx.fillStyle = "#b58aff"; ctx.fillText("━ 紫: 合成 (W が動く方向)", 14, 54);
+  ctx.fillStyle = "#8a92a3"; ctx.fillText("λ = " + (lam === 0 ? "0" : lam.toExponential(1)), 14, 70);
+
+  // 統計表示
+  document.getElementById("wdW1").textContent = wdW.x.toFixed(2);
+  document.getElementById("wdW2").textContent = wdW.y.toFixed(2);
+  document.getElementById("wdConvW1").textContent = convX.toFixed(2);
+  document.getElementById("wdConvW2").textContent = convY.toFixed(2);
+  document.getElementById("wdNorm").textContent = Math.sqrt(wdW.x*wdW.x + wdW.y*wdW.y).toFixed(2);
+  document.getElementById("wdLoss").textContent = wdTotalLoss(wdW.x, wdW.y, lam).toFixed(2);
+  document.getElementById("wdLambdaVal").textContent = lam === 0 ? "0 (なし)" : lam.toExponential(2);
+}
+
+function drawStar(ctx, cx, cy, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rr = i % 2 === 0 ? r : r * 0.45;
+    const x = cx + Math.cos(angle) * rr;
+    const y = cy + Math.sin(angle) * rr;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#0a0d12";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+function drawArrow(ctx, x1, y1, x2, y2, color, width) {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  const headLen = 8;
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - headLen * Math.cos(ang - 0.4), y2 - headLen * Math.sin(ang - 0.4));
+  ctx.lineTo(x2 - headLen * Math.cos(ang + 0.4), y2 - headLen * Math.sin(ang + 0.4));
+  ctx.closePath();
+  ctx.fill();
+}
+
+// W の位置をクリックでリセット
+wdCanvas.addEventListener("click", e => {
+  if (wdPlaying) return;
+  const rect = wdCanvas.getBoundingClientRect();
+  const xMin = -4, xMax = 6, yMin = -4, yMax = 6;
+  const w = wdCanvas.clientWidth, h = wdCanvas.clientHeight;
+  wdW.x = xMin + ((e.clientX - rect.left) / w) * (xMax - xMin);
+  wdW.y = yMin + (1 - (e.clientY - rect.top) / h) * (yMax - yMin);
+  drawWeightDecay();
+});
+
+wdLambdaInput.addEventListener("input", drawWeightDecay);
+
+// 学習アニメ
+function wdStep() {
+  const lam = getLambda();
+  const g = wdGradient(wdW.x, wdW.y, lam);
+  const lr = 0.05;
+  wdW.x -= lr * (g.dataGx + g.l2Gx);
+  wdW.y -= lr * (g.dataGy + g.l2Gy);
+  drawWeightDecay();
+}
+
+document.getElementById("wdPlay").addEventListener("click", () => {
+  wdPlaying = !wdPlaying;
+  document.getElementById("wdPlay").textContent = wdPlaying ? "❚❚ 停止" : "▶ 学習開始 (W がどこへ動くか見る)";
+  if (wdPlaying) wdTick();
+});
+function wdTick() {
+  if (!wdPlaying) return;
+  wdStep();
+  // 収束判定
+  const lam = getLambda();
+  const g = wdGradient(wdW.x, wdW.y, lam);
+  const gn = Math.sqrt((g.dataGx + g.l2Gx)**2 + (g.dataGy + g.l2Gy)**2);
+  if (gn < 0.01) {
+    wdPlaying = false;
+    document.getElementById("wdPlay").textContent = "▶ 学習開始 (W がどこへ動くか見る)";
+    return;
+  }
+  wdTimer = setTimeout(wdTick, 50);
+}
+document.getElementById("wdReset").addEventListener("click", () => {
+  wdPlaying = false;
+  clearTimeout(wdTimer);
+  document.getElementById("wdPlay").textContent = "▶ 学習開始 (W がどこへ動くか見る)";
+  wdW = { x: -2.5, y: -2 };
+  drawWeightDecay();
+});
+
+drawWeightDecay();
+
+// resize
+window.addEventListener("resize", () => {
+  drawCurve();
+  drawNormChart();
+  drawStepCompare();
+  drawWeightDecay();
+});
+</script>
+</body>
+</html>

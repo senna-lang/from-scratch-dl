@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<title>重みの初期値 — 可視化</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161a22;
+    --line: #262b36;
+    --fg: #e6e8ee;
+    --mute: #8b93a7;
+    --accent: #6fb8ff;
+    --good: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.6;
+  }
+  header {
+    padding: 24px 32px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+  header p { margin: 0; color: var(--mute); font-size: 13px; }
+  main { padding: 24px 32px; max-width: 1280px; margin: 0 auto; }
+  .controls {
+    display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 20px;
+    padding: 16px; background: var(--panel); border-radius: 8px; border: 1px solid var(--line);
+  }
+  .ctrl-group { display: flex; flex-direction: column; gap: 6px; }
+  .ctrl-group label { font-size: 11px; color: var(--mute); text-transform: uppercase; letter-spacing: 0.05em; }
+  .ctrl-group .options { display: flex; gap: 4px; }
+  button.opt {
+    background: transparent; color: var(--fg); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px;
+    font-family: inherit; transition: all 0.15s;
+  }
+  button.opt:hover { border-color: var(--accent); }
+  button.opt.active { background: var(--accent); color: #08111e; border-color: var(--accent); font-weight: 600; }
+
+  .layers {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px;
+  }
+  .layer {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px; display: flex; flex-direction: column;
+  }
+  .layer-title { font-size: 12px; color: var(--mute); margin-bottom: 4px; }
+  .layer-stats { font-size: 11px; color: var(--mute); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .layer-stats span { color: var(--fg); }
+  canvas.hist { width: 100%; height: 110px; display: block; }
+
+  .verdict {
+    padding: 14px 16px; border-radius: 8px; background: var(--panel);
+    border: 1px solid var(--line); margin-bottom: 20px;
+  }
+  .verdict h3 { margin: 0 0 6px; font-size: 14px; }
+  .verdict p { margin: 0; font-size: 13px; color: var(--mute); }
+  .verdict.good { border-color: var(--good); }
+  .verdict.good h3 { color: var(--good); }
+  .verdict.warn { border-color: var(--warn); }
+  .verdict.warn h3 { color: var(--warn); }
+  .verdict.bad { border-color: var(--bad); }
+  .verdict.bad h3 { color: var(--bad); }
+
+  .footnote {
+    font-size: 12px; color: var(--mute); margin-top: 16px;
+    padding: 12px 16px; background: var(--panel); border-radius: 8px; border: 1px solid var(--line);
+  }
+  .footnote code { background: #0a0c10; padding: 1px 6px; border-radius: 3px; color: var(--fg); }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--mute); margin-top: 8px; }
+  .legend span::before { content: "■ "; }
+  .legend .vanish { color: var(--bad); }
+  .legend .saturate { color: var(--warn); }
+  .legend .healthy { color: var(--good); }
+</style>
+</head>
+<body>
+<header>
+  <h1>重みの初期値 — 各層の活性化分布</h1>
+  <p>5 層のネットワークに 1000 個の入力を流し、各層の活性化値のヒストグラムを描画する。理想は <b>層を進んでも分布が潰れず広がり続けること</b>。</p>
+</header>
+
+<main>
+  <div class="controls">
+    <div class="ctrl-group">
+      <label>重みの初期化</label>
+      <div class="options" id="init-opts">
+        <button class="opt" data-init="std01">std=0.1</button>
+        <button class="opt" data-init="xavier">Xavier</button>
+        <button class="opt" data-init="he">He</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <label>活性化関数</label>
+      <div class="options" id="act-opts">
+        <button class="opt" data-act="sigmoid">sigmoid</button>
+        <button class="opt" data-act="tanh">tanh</button>
+        <button class="opt" data-act="relu">ReLU</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <label>各層のユニット数</label>
+      <div class="options">
+        <input type="range" id="units" min="20" max="200" step="20" value="100"
+          style="width:160px;accent-color:var(--accent);" />
+        <span id="units-val" style="font-variant-numeric:tabular-nums;color:var(--mute);font-size:13px;align-self:center;">100</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="verdict" id="verdict">
+    <h3 id="verdict-title">…</h3>
+    <p id="verdict-body">…</p>
+  </div>
+
+  <div class="layers" id="layers"></div>
+  <div class="legend">
+    <span class="vanish">0 付近に集中 = 勾配消失</span>
+    <span class="saturate">両端 (0/1, ±1) に集中 = 飽和 / 勾配消失</span>
+    <span class="healthy">広く分布 = 学習しやすい</span>
+  </div>
+
+  <div class="footnote">
+    <b>読み方</b>: 各層の活性化値を 50 ビンのヒストグラムにしたもの。横軸はその活性化関数の出力域
+    (<code>sigmoid</code>: 0〜1, <code>tanh</code>: −1〜1, <code>ReLU</code>: 0〜max)。
+    縦軸はそのビンに入った個数。<b>std</b> はその層の活性化値の標準偏差で、これが 0 に近づく = ニューロンが死んでいる。
+  </div>
+</main>
+
+<script>
+// ---------- gaussian sampling (Box-Muller) ----------
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+// ---------- activations ----------
+const ACT = {
+  sigmoid: { fn: x => 1 / (1 + Math.exp(-x)), range: [0, 1] },
+  tanh:    { fn: x => Math.tanh(x),           range: [-1, 1] },
+  relu:    { fn: x => Math.max(0, x),         range: [0, 5] },  // dynamic-ish
+};
+
+// ---------- weight scale ----------
+function scaleFor(init, nIn) {
+  if (init === "std01")  return 0.1;
+  if (init === "xavier") return Math.sqrt(1 / nIn);
+  if (init === "he")     return Math.sqrt(2 / nIn);
+  throw new Error("unknown init: " + init);
+}
+
+// ---------- forward pass ----------
+function simulate({ init, act, nSamples = 1000, nLayers = 5, nUnits = 100 }) {
+  // input: gaussian
+  let x = Array.from({ length: nSamples }, () => Array.from({ length: nUnits }, () => randn()));
+  const layers = [];
+  for (let l = 0; l < nLayers; l++) {
+    const s = scaleFor(init, nUnits);
+    // weight matrix W: nUnits x nUnits
+    const W = Array.from({ length: nUnits }, () =>
+      Array.from({ length: nUnits }, () => randn() * s)
+    );
+    // z = x · W, then a = act(z)
+    const a = new Array(nSamples);
+    for (let i = 0; i < nSamples; i++) {
+      const xi = x[i];
+      const ai = new Array(nUnits);
+      for (let j = 0; j < nUnits; j++) {
+        let z = 0;
+        const Wj = W[j]; // column j? we stored W[row][col] but treat as W[j][k] = j-th input weight to k? simpler: use as is
+        for (let k = 0; k < nUnits; k++) z += xi[k] * W[k][j];
+        ai[j] = ACT[act].fn(z);
+      }
+      a[i] = ai;
+    }
+    layers.push(a);
+    x = a;
+  }
+  return layers;
+}
+
+// ---------- stats ----------
+function stats(activations) {
+  let sum = 0, sumSq = 0, n = 0, mn = Infinity, mx = -Infinity;
+  for (const row of activations) {
+    for (const v of row) {
+      sum += v; sumSq += v * v; n++;
+      if (v < mn) mn = v; if (v > mx) mx = v;
+    }
+  }
+  const mean = sum / n;
+  const variance = sumSq / n - mean * mean;
+  return { mean, std: Math.sqrt(Math.max(0, variance)), min: mn, max: mx, n };
+}
+
+function histogram(activations, lo, hi, bins = 50) {
+  const counts = new Array(bins).fill(0);
+  const span = hi - lo;
+  for (const row of activations) {
+    for (const v of row) {
+      let idx = Math.floor(((v - lo) / span) * bins);
+      if (idx < 0) idx = 0;
+      if (idx >= bins) idx = bins - 1;
+      counts[idx]++;
+    }
+  }
+  return counts;
+}
+
+// ---------- rendering ----------
+function drawHistogram(canvas, counts, lo, hi, colorFn) {
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+
+  const max = Math.max(...counts, 1);
+  const bw = W / counts.length;
+  for (let i = 0; i < counts.length; i++) {
+    const h = (counts[i] / max) * (H - 4);
+    const v = lo + (i + 0.5) * (hi - lo) / counts.length;
+    ctx.fillStyle = colorFn(v, counts[i] / max);
+    ctx.fillRect(i * bw, H - h, Math.max(1, bw - 0.5), h);
+  }
+  // baseline
+  ctx.strokeStyle = "#262b36";
+  ctx.beginPath(); ctx.moveTo(0, H - 0.5); ctx.lineTo(W, H - 0.5); ctx.stroke();
+}
+
+function colorForBin(act) {
+  // 危険色: sigmoid → 端 (0,1), tanh → 端 (-1,1), relu → 0
+  if (act === "sigmoid") {
+    return (v) => {
+      const d = Math.min(v, 1 - v);     // 端に近いほど 0
+      if (d < 0.05) return "#f87171";
+      return "#6fb8ff";
+    };
+  }
+  if (act === "tanh") {
+    return (v) => {
+      const d = 1 - Math.abs(v);
+      if (d < 0.05) return "#f87171";
+      return "#6fb8ff";
+    };
+  }
+  // relu: 0 付近に集中するのが死亡
+  return (v) => v < 0.05 ? "#f87171" : "#6fb8ff";
+}
+
+// ---------- verdict ----------
+function judge(layers, act) {
+  // 最終層の std と、最終層で「危険ゾーン」に入っている割合を見る
+  const last = layers[layers.length - 1];
+  const st = stats(last);
+  let danger = 0, total = 0;
+  for (const row of last) for (const v of row) {
+    total++;
+    if (act === "sigmoid") { if (v < 0.05 || v > 0.95) danger++; }
+    else if (act === "tanh") { if (Math.abs(v) > 0.95) danger++; }
+    else { if (v < 0.01) danger++; }  // relu dead
+  }
+  const dangerFrac = danger / total;
+
+  // 各層の std 推移
+  const stds = layers.map(L => stats(L).std);
+
+  let level = "good", title = "健全: アクティベーションが層を進んでも広く分布", body = "";
+  if (st.std < 0.02) {
+    level = "bad";
+    title = "勾配消失: アクティベーションが 0 付近に潰れた";
+    body = "層を進むごとに分布が縮み、最終層では事実上ニューロンが死んでいる。後ろの層で勾配がほぼ 0 となり、学習が進まない。";
+  } else if (dangerFrac > 0.6) {
+    level = "warn";
+    title = "飽和: アクティベーションが端に張り付いた";
+    body = `${(dangerFrac*100).toFixed(0)}% のニューロンが活性化関数の飽和域にいる。微分が ≈ 0 となり、ここでも勾配が伝わらない。`;
+  } else if (dangerFrac > 0.3) {
+    level = "warn";
+    title = "やや偏りあり";
+    body = `${(dangerFrac*100).toFixed(0)}% のニューロンが端に集中している。学習は進むが効率は良くない。`;
+  } else {
+    body = `最終層の標準偏差 = ${st.std.toFixed(3)}。各層 std 推移: ${stds.map(s => s.toFixed(2)).join(" → ")}。分布が維持されている = 勾配がうまく流れる。`;
+  }
+  return { level, title, body };
+}
+
+// ---------- main render ----------
+const state = { init: "std01", act: "sigmoid", units: 100 };
+
+function render() {
+  const layers = simulate({ init: state.init, act: state.act, nUnits: state.units });
+  const act = ACT[state.act];
+
+  // relu の range は動的に
+  let lo = act.range[0], hi = act.range[1];
+  if (state.act === "relu") {
+    let mx = 0;
+    for (const L of layers) for (const row of L) for (const v of row) if (v > mx) mx = v;
+    hi = Math.max(0.5, mx);
+  }
+
+  const container = document.getElementById("layers");
+  container.innerHTML = "";
+  const colorFn = colorForBin(state.act);
+  for (let i = 0; i < layers.length; i++) {
+    const st = stats(layers[i]);
+    const counts = histogram(layers[i], lo, hi, 50);
+
+    const div = document.createElement("div");
+    div.className = "layer";
+    div.innerHTML = `
+      <div class="layer-title">Layer ${i + 1}</div>
+      <canvas class="hist"></canvas>
+      <div class="layer-stats">mean <span>${st.mean.toFixed(3)}</span> &nbsp; std <span>${st.std.toFixed(3)}</span></div>
+    `;
+    container.appendChild(div);
+    drawHistogram(div.querySelector("canvas"), counts, lo, hi, colorFn);
+  }
+
+  const v = judge(layers, state.act);
+  const vd = document.getElementById("verdict");
+  vd.className = "verdict " + v.level;
+  document.getElementById("verdict-title").textContent = v.title;
+  document.getElementById("verdict-body").textContent = v.body;
+}
+
+function setupOpts(containerId, key) {
+  const container = document.getElementById(containerId);
+  container.querySelectorAll("button.opt").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state[key] = btn.dataset[key];
+      container.querySelectorAll("button.opt").forEach(b => b.classList.toggle("active", b === btn));
+      render();
+    });
+  });
+  const def = container.querySelector(`button.opt[data-${key}="${state[key]}"]`);
+  if (def) def.classList.add("active");
+}
+
+setupOpts("init-opts", "init");
+setupOpts("act-opts", "act");
+
+const unitsSlider = document.getElementById("units");
+const unitsVal = document.getElementById("units-val");
+unitsSlider.addEventListener("input", () => {
+  state.units = parseInt(unitsSlider.value, 10);
+  unitsVal.textContent = state.units;
+  render();
+});
+
+render();
+</script>
+</body>
+</html>

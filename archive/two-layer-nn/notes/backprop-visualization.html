@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>逆伝播を計算グラフで可視化</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c2230;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-2: #d2a8ff;
+    --green: #3fb950;
+    --orange: #ff9b3d;
+    --pink: #f778ba;
+    --yellow: #ffd33d;
+    --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+  }
+  .container { max-width: 1100px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; border-bottom: 2px solid var(--accent); padding-bottom: 12px; margin-bottom: 8px; }
+  h2 { font-size: 22px; margin-top: 56px; color: var(--accent); border-left: 4px solid var(--accent); padding-left: 12px; }
+  h3 { color: var(--accent-2); margin-top: 32px; }
+  .subtitle { color: var(--muted); margin-top: 0; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+    margin: 20px 0;
+  }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 14px;
+    font-family: inherit; transition: all 0.2s;
+  }
+  button:hover { background: #2a3142; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #79b8ff; }
+  button.pink { background: var(--pink); color: #0d1117; border-color: var(--pink); font-weight: 600; }
+  button.pink:hover { background: #ff8fcc; }
+  .stage { background: var(--panel-2); border-radius: 8px; padding: 16px; overflow-x: auto; }
+  svg { display: block; margin: 0 auto; }
+  .status {
+    background: var(--panel-2);
+    border-left: 4px solid var(--accent);
+    padding: 12px 16px; border-radius: 4px; margin-top: 12px; font-size: 14px; min-height: 60px;
+  }
+  .status .step-label { color: var(--accent); font-weight: 600; margin-right: 8px; }
+  .status.backward { border-left-color: var(--pink); }
+  .status.backward .step-label { color: var(--pink); }
+  .note {
+    background: rgba(88, 166, 255, 0.08);
+    border-left: 3px solid var(--accent);
+    padding: 10px 14px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .note .label { color: var(--accent); font-weight: 600; }
+  .rule {
+    background: rgba(247, 120, 186, 0.08);
+    border-left: 3px solid var(--pink);
+    padding: 10px 14px; border-radius: 4px; margin: 12px 0; font-size: 14px;
+  }
+  .rule .label { color: var(--pink); font-weight: 600; }
+  code {
+    background: var(--panel-2); padding: 2px 6px; border-radius: 3px; font-size: 13px;
+  }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 13px; color: var(--muted); margin-bottom: 12px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+
+  /* SVG element states */
+  .node-box { fill: #1c2230; stroke: #30363d; stroke-width: 1.5; transition: all 0.4s; }
+  .node-box.active { stroke: var(--accent); stroke-width: 2.5; }
+  .node-box.active-back { stroke: var(--pink); stroke-width: 2.5; }
+  .node-text { fill: var(--text); font-size: 14px; font-weight: 600; }
+  .op-circle { fill: #1c2230; stroke: var(--orange); stroke-width: 2; transition: all 0.4s; }
+  .op-circle.active { stroke: var(--accent); stroke-width: 3; }
+  .op-circle.active-back { stroke: var(--pink); stroke-width: 3; }
+  .op-text { fill: var(--orange); font-size: 22px; font-weight: 700; }
+  .edge { stroke: #4a5468; stroke-width: 2; fill: none; transition: all 0.4s; }
+  .edge.active { stroke: var(--accent); stroke-width: 3; }
+  .edge.active-back { stroke: var(--pink); stroke-width: 3; stroke-dasharray: 6 4; }
+  .val-text {
+    fill: var(--green); font-size: 13px; font-weight: 700;
+    opacity: 0; transition: opacity 0.5s;
+  }
+  .val-text.show { opacity: 1; }
+  .grad-text {
+    fill: var(--pink); font-size: 13px; font-weight: 700;
+    opacity: 0; transition: opacity 0.5s;
+  }
+  .grad-text.show { opacity: 1; }
+
+  .table-2 { width: 100%; border-collapse: collapse; margin: 10px 0; }
+  .table-2 th, .table-2 td {
+    padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; font-size: 14px;
+  }
+  .table-2 th { color: var(--accent); }
+  .table-2 code { background: var(--panel-2); }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <h1>逆伝播を計算グラフで可視化</h1>
+  <p class="subtitle">りんご・みかんの買い物問題で、forward → backward の流れを 1 ステップずつ確認</p>
+
+  <!-- ===================== Section 1: Forward + Backward ===================== -->
+  <h2>① 計算グラフ全体図</h2>
+  <p>
+    りんご 2 個 (単価 100 円) + みかん 3 個 (単価 150 円) を消費税 10% で買う計算。
+    <strong>順伝播 (青)</strong> で値を求め、<strong>逆伝播 (ピンク点線)</strong> で各入力の微分を求めます。
+  </p>
+
+  <div class="panel">
+    <div class="legend">
+      <div class="legend-item"><span class="swatch" style="background:var(--accent)"></span>順伝播 (forward)</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--pink)"></span>逆伝播 (backward)</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--green)"></span>順伝播の値</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--orange)"></span>演算ノード (×, +)</div>
+    </div>
+
+    <div class="controls">
+      <button class="primary" id="nextBtn">▶ 次のステップ</button>
+      <button id="resetBtn">⟲ リセット</button>
+      <button id="autoBtn">▶▶ 自動再生</button>
+    </div>
+
+    <div class="stage">
+      <svg id="graph" width="900" height="460" viewBox="0 0 900 460">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#4a5468"/>
+          </marker>
+          <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+          </marker>
+          <marker id="arr-pink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#f778ba"/>
+          </marker>
+        </defs>
+
+        <!-- Inputs (left side) -->
+        <!-- apple -->
+        <g id="in-apple">
+          <rect class="node-box" x="20" y="40" width="120" height="40" rx="8"/>
+          <text class="node-text" x="80" y="65" text-anchor="middle">apple = 100</text>
+        </g>
+        <!-- apple_num -->
+        <g id="in-apple-num">
+          <rect class="node-box" x="20" y="100" width="120" height="40" rx="8"/>
+          <text class="node-text" x="80" y="125" text-anchor="middle">num = 2</text>
+        </g>
+        <!-- orange -->
+        <g id="in-orange">
+          <rect class="node-box" x="20" y="220" width="120" height="40" rx="8"/>
+          <text class="node-text" x="80" y="245" text-anchor="middle">orange = 150</text>
+        </g>
+        <!-- orange_num -->
+        <g id="in-orange-num">
+          <rect class="node-box" x="20" y="280" width="120" height="40" rx="8"/>
+          <text class="node-text" x="80" y="305" text-anchor="middle">num = 3</text>
+        </g>
+        <!-- tax -->
+        <g id="in-tax">
+          <rect class="node-box" x="20" y="400" width="120" height="40" rx="8"/>
+          <text class="node-text" x="80" y="425" text-anchor="middle">tax = 1.1</text>
+        </g>
+
+        <!-- Mul apple -->
+        <g id="op-mul-apple">
+          <circle class="op-circle" cx="280" cy="80" r="30"/>
+          <text class="op-text" x="280" y="89" text-anchor="middle">×</text>
+        </g>
+        <!-- Mul orange -->
+        <g id="op-mul-orange">
+          <circle class="op-circle" cx="280" cy="260" r="30"/>
+          <text class="op-text" x="280" y="269" text-anchor="middle">×</text>
+        </g>
+
+        <!-- Add -->
+        <g id="op-add">
+          <circle class="op-circle" cx="500" cy="170" r="30"/>
+          <text class="op-text" x="500" y="178" text-anchor="middle">+</text>
+        </g>
+
+        <!-- Mul tax -->
+        <g id="op-mul-tax">
+          <circle class="op-circle" cx="700" cy="280" r="30"/>
+          <text class="op-text" x="700" y="289" text-anchor="middle">×</text>
+        </g>
+
+        <!-- Output price -->
+        <g id="out-price">
+          <rect class="node-box" x="800" y="260" width="90" height="40" rx="8"/>
+          <text class="node-text" x="845" y="285" text-anchor="middle">price</text>
+        </g>
+
+        <!-- Edges (forward) -->
+        <path class="edge" id="e-apple" d="M 140,60 L 250,75" marker-end="url(#arr)"/>
+        <path class="edge" id="e-apple-num" d="M 140,120 L 250,90" marker-end="url(#arr)"/>
+        <path class="edge" id="e-orange" d="M 140,240 L 250,250" marker-end="url(#arr)"/>
+        <path class="edge" id="e-orange-num" d="M 140,300 L 250,275" marker-end="url(#arr)"/>
+        <path class="edge" id="e-apple-price" d="M 310,80 L 470,160" marker-end="url(#arr)"/>
+        <path class="edge" id="e-orange-price" d="M 310,260 L 470,185" marker-end="url(#arr)"/>
+        <path class="edge" id="e-all-price" d="M 530,170 L 670,270" marker-end="url(#arr)"/>
+        <path class="edge" id="e-tax" d="M 140,420 L 670,295" marker-end="url(#arr)"/>
+        <path class="edge" id="e-price" d="M 730,280 L 800,280" marker-end="url(#arr)"/>
+
+        <!-- Forward value labels (initially hidden) -->
+        <text class="val-text" id="v-apple-price" x="395" y="105">200</text>
+        <text class="val-text" id="v-orange-price" x="395" y="225">450</text>
+        <text class="val-text" id="v-all-price" x="605" y="195">650</text>
+        <text class="val-text" id="v-price" x="765" y="270">715</text>
+
+        <!-- Backward gradient labels (initially hidden) -->
+        <text class="grad-text" id="g-price" x="765" y="305">∂L=1</text>
+        <text class="grad-text" id="g-all-price" x="605" y="245">∂L/∂all=1.1</text>
+        <text class="grad-text" id="g-tax" x="155" y="455">∂L/∂tax=650</text>
+        <text class="grad-text" id="g-apple-price" x="385" y="145">∂=1.1</text>
+        <text class="grad-text" id="g-orange-price" x="385" y="200">∂=1.1</text>
+        <text class="grad-text" id="g-apple" x="155" y="35">∂L/∂apple=2.2</text>
+        <text class="grad-text" id="g-apple-num" x="155" y="155">∂L/∂num=110</text>
+        <text class="grad-text" id="g-orange" x="155" y="215">∂L/∂orange=3.3</text>
+        <text class="grad-text" id="g-orange-num" x="155" y="335">∂L/∂num=165</text>
+      </svg>
+    </div>
+
+    <div class="status" id="status">
+      <span class="step-label">Step 0 / 10</span>
+      <span id="statusText">「▶ 次のステップ」を押して、まず順伝播 (forward) で価格を計算し、次に逆伝播 (backward) で各入力の偏微分を求めていきます。</span>
+    </div>
+  </div>
+
+  <!-- ===================== Section 2: Rules ===================== -->
+  <h2>② 逆伝播のルール (これだけ覚えれば OK)</h2>
+  <div class="panel">
+
+    <h3>ルール 1: 掛け算ノード「×」は <strong>入力を入れ替えて</strong> 掛ける</h3>
+    <div class="rule">
+      <span class="label">×ノードの逆伝播:</span>
+      <pre style="background: var(--panel-2); padding: 12px; border-radius: 6px; font-size: 13px; margin-top: 8px;">
+順伝播:    x ──┐
+              × ── z = x · y
+           y ──┘
+
+逆伝播:    ∂L/∂x = ∂L/∂z · <strong style="color:var(--pink)">y</strong>    ← 相方の y を掛ける
+           ∂L/∂y = ∂L/∂z · <strong style="color:var(--pink)">x</strong>    ← 相方の x を掛ける</pre>
+    </div>
+    <p style="margin: 8px 0 0;">
+      <strong>具体例</strong>: tax ノード (× 1.1) の逆伝播
+    </p>
+    <ul style="margin: 4px 0 0; padding-left: 20px;">
+      <li>上流から流れてきた勾配 = 1 (出口での微分は 1)</li>
+      <li>all_price 側へ流す勾配 = 1 × <code>tax</code> = 1 × 1.1 = <strong>1.1</strong></li>
+      <li>tax 側へ流す勾配 = 1 × <code>all_price</code> = 1 × 650 = <strong>650</strong></li>
+    </ul>
+
+    <h3>ルール 2: 足し算ノード「+」は <strong>上流の勾配をそのまま</strong> 両側へ流す</h3>
+    <div class="rule">
+      <span class="label">+ノードの逆伝播:</span>
+      <pre style="background: var(--panel-2); padding: 12px; border-radius: 6px; font-size: 13px; margin-top: 8px;">
+順伝播:    x ──┐
+              + ── z = x + y
+           y ──┘
+
+逆伝播:    ∂L/∂x = ∂L/∂z · <strong style="color:var(--pink)">1</strong>    ← そのまま
+           ∂L/∂y = ∂L/∂z · <strong style="color:var(--pink)">1</strong>    ← そのまま</pre>
+    </div>
+    <p style="margin: 8px 0 0;">
+      <strong>具体例</strong>: 加算ノードの逆伝播
+    </p>
+    <ul style="margin: 4px 0 0; padding-left: 20px;">
+      <li>上流から流れてきた勾配 = 1.1</li>
+      <li>apple_price 側 = <strong>1.1</strong></li>
+      <li>orange_price 側 = <strong>1.1</strong></li>
+    </ul>
+
+    <div class="note">
+      <span class="label">直感:</span>
+      <ul style="margin: 6px 0 0; padding-left: 20px;">
+        <li><strong>×</strong> = 「自分が増えたら、相方の分だけ出力が増える」 → 相方を掛ける</li>
+        <li><strong>+</strong> = 「自分が増えたら、その分だけ出力が増える」 → そのまま</li>
+      </ul>
+    </div>
+
+  </div>
+
+  <!-- ===================== Section 3: Why it matters ===================== -->
+  <h2>③ なぜ計算グラフで逆伝播を考えるのか</h2>
+  <div class="panel">
+    <table class="table-2">
+      <thead>
+        <tr><th>方法</th><th>計算量</th><th>備考</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>連鎖律で手計算</strong></td>
+          <td>変数の数だけ式を立て直す必要</td>
+          <td>NN みたいに変数が数百万あると現実的に不可能</td>
+        </tr>
+        <tr>
+          <td><strong>数値微分</strong></td>
+          <td>変数 1 つあたり forward 2 回 = <code>O(N×forward)</code></td>
+          <td>遅い。100 万パラメータなら 100 万倍時間がかかる</td>
+        </tr>
+        <tr>
+          <td><strong>計算グラフ + 逆伝播</strong></td>
+          <td>forward 1 回 + backward 1 回 = <code>O(forward)</code></td>
+          <td>✅ 全変数の勾配を <strong>1 度の逆伝播で同時に</strong> 得られる</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="note" style="margin-top: 20px;">
+      <span class="label">ポイント:</span>
+      計算グラフは「<strong>各ノードでの局所的なルール</strong>」だけ覚えておけば、
+      <strong>連鎖律を全体で展開しなくても</strong> 自動で全パラメータの勾配が求まる仕組み。<br>
+      ニューラルネットを「Affine」「ReLU」「Softmax」などの <strong>レイヤ単位</strong> で組めば、
+      各レイヤの backward を書くだけで深い NN の学習が可能になる。
+    </div>
+  </div>
+
+  <!-- ===================== Summary ===================== -->
+  <h2>まとめ</h2>
+  <div class="panel">
+    <ul>
+      <li><strong>順伝播</strong>: 入力 → 出力 へ値を伝える (今回は price = 715)</li>
+      <li><strong>逆伝播</strong>: 出力 → 入力 へ勾配を伝える (∂L/∂apple = 2.2 など)</li>
+      <li><strong>× の逆伝播</strong>: 上流の勾配に「もう一方の入力」を掛けて流す</li>
+      <li><strong>+ の逆伝播</strong>: 上流の勾配をそのまま両側へ流す</li>
+      <li>各ノードの局所ルールだけで <strong>全変数の勾配が同時に得られる</strong> のが計算グラフの威力</li>
+    </ul>
+  </div>
+
+</div>
+
+<script>
+// =========================================================================
+// Step definitions (10 steps total: 5 forward, 5 backward)
+// =========================================================================
+const steps = [
+  // ===== Initial =====
+  {
+    label: "Step 0 / 10",
+    text: "「▶ 次のステップ」を押して、まず順伝播 (forward) で価格を計算し、次に逆伝播 (backward) で各入力の偏微分を求めていきます。",
+    activeFwd: [],
+    activeBack: [],
+    show: [],
+    backward: false,
+  },
+
+  // ===== Forward =====
+  {
+    label: "Step 1 / 10 — 順伝播: りんご合計",
+    text: "りんごの単価 100 × 個数 2 = 200。最初の掛け算ノードを通します。",
+    activeFwd: ["in-apple", "in-apple-num", "op-mul-apple", "e-apple", "e-apple-num"],
+    activeBack: [],
+    show: ["v-apple-price"],
+    backward: false,
+  },
+  {
+    label: "Step 2 / 10 — 順伝播: みかん合計",
+    text: "みかんの単価 150 × 個数 3 = 450。",
+    activeFwd: ["in-orange", "in-orange-num", "op-mul-orange", "e-orange", "e-orange-num"],
+    activeBack: [],
+    show: ["v-apple-price", "v-orange-price"],
+    backward: false,
+  },
+  {
+    label: "Step 3 / 10 — 順伝播: 税抜き合計",
+    text: "りんご合計 200 + みかん合計 450 = 650。加算ノードを通します。",
+    activeFwd: ["op-add", "e-apple-price", "e-orange-price"],
+    activeBack: [],
+    show: ["v-apple-price", "v-orange-price", "v-all-price"],
+    backward: false,
+  },
+  {
+    label: "Step 4 / 10 — 順伝播: 税込み合計",
+    text: "650 × 1.1 = 715。最後の掛け算ノードを通って price が確定。順伝播の完了です。",
+    activeFwd: ["in-tax", "op-mul-tax", "e-all-price", "e-tax", "e-price", "out-price"],
+    activeBack: [],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price"],
+    backward: false,
+  },
+  {
+    label: "Step 5 / 10 — 逆伝播スタート",
+    text: "出口での微分は ∂price/∂price = 1。ここから右 → 左へ勾配を流していきます (ピンクの点線が逆伝播)。",
+    activeFwd: [],
+    activeBack: ["out-price", "e-price"],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price", "g-price"],
+    backward: true,
+  },
+
+  // ===== Backward =====
+  {
+    label: "Step 6 / 10 — 逆伝播: 税ノード (×)",
+    text: "×ノードは「相方を掛けて流す」。all_price 側 = 1 × tax(1.1) = 1.1、tax 側 = 1 × all_price(650) = 650。",
+    activeFwd: [],
+    activeBack: ["op-mul-tax", "e-all-price", "e-tax"],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price", "g-price", "g-all-price", "g-tax"],
+    backward: true,
+  },
+  {
+    label: "Step 7 / 10 — 逆伝播: 加算ノード (+)",
+    text: "+ノードは「そのまま流す」。上流 1.1 を両側へ → apple_price 側も orange_price 側も 1.1。",
+    activeFwd: [],
+    activeBack: ["op-add", "e-apple-price", "e-orange-price"],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price", "g-price", "g-all-price", "g-tax", "g-apple-price", "g-orange-price"],
+    backward: true,
+  },
+  {
+    label: "Step 8 / 10 — 逆伝播: みかんノード (×)",
+    text: "×ノードは相方を掛ける。orange 側 = 1.1 × num(3) = 3.3、num 側 = 1.1 × orange(150) = 165。",
+    activeFwd: [],
+    activeBack: ["op-mul-orange", "e-orange", "e-orange-num"],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price", "g-price", "g-all-price", "g-tax", "g-apple-price", "g-orange-price", "g-orange", "g-orange-num"],
+    backward: true,
+  },
+  {
+    label: "Step 9 / 10 — 逆伝播: りんごノード (×)",
+    text: "同じく相方を掛ける。apple 側 = 1.1 × num(2) = 2.2、num 側 = 1.1 × apple(100) = 110。",
+    activeFwd: [],
+    activeBack: ["op-mul-apple", "e-apple", "e-apple-num"],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price", "g-price", "g-all-price", "g-tax", "g-apple-price", "g-orange-price", "g-orange", "g-orange-num", "g-apple", "g-apple-num"],
+    backward: true,
+  },
+  {
+    label: "Step 10 / 10 — 完了!",
+    text: "全ての入力に対する偏微分が求まりました。apple→2.2, num(apple)→110, orange→3.3, num(orange)→165, tax→650。これが逆伝播の結果。",
+    activeFwd: [],
+    activeBack: ["in-apple","in-apple-num","in-orange","in-orange-num","in-tax"],
+    show: ["v-apple-price", "v-orange-price", "v-all-price", "v-price", "g-price", "g-all-price", "g-tax", "g-apple-price", "g-orange-price", "g-orange", "g-orange-num", "g-apple", "g-apple-num"],
+    backward: true,
+  },
+];
+
+let stepIdx = 0;
+let autoTimer = null;
+
+function applyStep() {
+  const s = steps[stepIdx];
+
+  // Reset all
+  document.querySelectorAll(".node-box").forEach(el => {
+    el.classList.remove("active", "active-back");
+  });
+  document.querySelectorAll(".op-circle").forEach(el => {
+    el.classList.remove("active", "active-back");
+  });
+  document.querySelectorAll(".edge").forEach(el => {
+    el.classList.remove("active", "active-back");
+    el.setAttribute("marker-end", "url(#arr)");
+  });
+
+  // Apply forward highlights
+  s.activeFwd.forEach(id => {
+    const g = document.getElementById(id);
+    if (!g) return;
+    g.querySelectorAll(".node-box").forEach(el => el.classList.add("active"));
+    g.querySelectorAll(".op-circle").forEach(el => el.classList.add("active"));
+    if (g.classList && g.classList.contains("edge")) {
+      g.classList.add("active");
+      g.setAttribute("marker-end", "url(#arr-blue)");
+    }
+    // For edges that are paths with edge class
+    if (g.tagName === "path" && g.classList.contains("edge")) {
+      g.classList.add("active");
+      g.setAttribute("marker-end", "url(#arr-blue)");
+    }
+  });
+
+  // Apply backward highlights
+  s.activeBack.forEach(id => {
+    const g = document.getElementById(id);
+    if (!g) return;
+    g.querySelectorAll(".node-box").forEach(el => el.classList.add("active-back"));
+    g.querySelectorAll(".op-circle").forEach(el => el.classList.add("active-back"));
+    if (g.tagName === "path" && g.classList.contains("edge")) {
+      g.classList.add("active-back");
+      g.setAttribute("marker-end", "url(#arr-pink)");
+    }
+  });
+
+  // Show values/grads
+  document.querySelectorAll(".val-text, .grad-text").forEach(el => el.classList.remove("show"));
+  s.show.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("show");
+  });
+
+  // Update status
+  const statusEl = document.getElementById("status");
+  statusEl.classList.toggle("backward", s.backward);
+  statusEl.querySelector(".step-label").textContent = s.label;
+  document.getElementById("statusText").textContent = s.text;
+}
+
+applyStep();
+
+document.getElementById("nextBtn").addEventListener("click", () => {
+  stepIdx = (stepIdx + 1) % steps.length;
+  applyStep();
+});
+document.getElementById("resetBtn").addEventListener("click", () => {
+  stepIdx = 0;
+  applyStep();
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById("autoBtn").textContent = "▶▶ 自動再生"; }
+});
+document.getElementById("autoBtn").addEventListener("click", () => {
+  const btn = document.getElementById("autoBtn");
+  if (autoTimer) {
+    clearInterval(autoTimer); autoTimer = null; btn.textContent = "▶▶ 自動再生";
+  } else {
+    btn.textContent = "⏸ 一時停止";
+    autoTimer = setInterval(() => {
+      stepIdx = (stepIdx + 1) % steps.length;
+      applyStep();
+    }, 2000);
+  }
+});
+</script>
+</body>
+</html>

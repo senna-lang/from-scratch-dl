@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Transformer の挙動を可視化</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c2230;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-2: #d2a8ff;
+    --green: #3fb950;
+    --orange: #ff9b3d;
+    --pink: #f778ba;
+    --yellow: #ffd33d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+  }
+  .container {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 40px 24px 80px;
+  }
+  h1 {
+    font-size: 28px;
+    border-bottom: 2px solid var(--accent);
+    padding-bottom: 12px;
+    margin-bottom: 8px;
+  }
+  h2 {
+    font-size: 22px;
+    margin-top: 56px;
+    color: var(--accent);
+    border-left: 4px solid var(--accent);
+    padding-left: 12px;
+  }
+  h3 {
+    color: var(--accent-2);
+    margin-top: 32px;
+  }
+  .subtitle { color: var(--muted); margin-top: 0; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+    margin: 20px 0;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .swatch {
+    width: 14px; height: 14px; border-radius: 3px; display: inline-block;
+  }
+  /* Controls */
+  .controls {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+    font-family: inherit;
+    transition: all 0.2s;
+  }
+  button:hover { background: #2a3142; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #79b8ff; }
+
+  /* SVG container */
+  .stage {
+    background: var(--panel-2);
+    border-radius: 8px;
+    padding: 16px;
+    overflow-x: auto;
+  }
+  svg { display: block; margin: 0 auto; }
+
+  /* Token chips */
+  .tokens-row {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin: 14px 0;
+    flex-wrap: wrap;
+  }
+  .token {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: 600;
+    font-size: 14px;
+    transition: all 0.4s;
+  }
+  .token.active {
+    border-color: var(--accent);
+    background: rgba(88, 166, 255, 0.15);
+    transform: translateY(-2px);
+  }
+
+  /* Status bar */
+  .status {
+    background: var(--panel-2);
+    border-left: 4px solid var(--accent);
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin-top: 12px;
+    font-size: 14px;
+    min-height: 50px;
+  }
+  .status .step-label {
+    color: var(--accent);
+    font-weight: 600;
+    margin-right: 8px;
+  }
+
+  /* Stacked layers */
+  .stack-container {
+    position: relative;
+    margin: 30px auto;
+    max-width: 720px;
+  }
+  .layer-block {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 16px;
+    margin: 4px 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    transition: all 0.4s;
+    cursor: pointer;
+  }
+  .layer-block:hover { border-color: var(--accent); }
+  .layer-block.active {
+    border-color: var(--accent);
+    background: rgba(88, 166, 255, 0.1);
+    box-shadow: 0 0 12px rgba(88, 166, 255, 0.3);
+  }
+  .layer-num {
+    font-weight: 700;
+    color: var(--accent);
+    min-width: 60px;
+  }
+  .layer-desc { color: var(--muted); font-size: 13px; flex: 1; }
+  .layer-bar {
+    height: 6px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+    width: 100px;
+  }
+  .layer-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--pink), var(--accent), var(--green));
+    transition: width 0.4s;
+  }
+
+  /* IO labels */
+  .io-label {
+    text-align: center;
+    padding: 12px;
+    background: var(--panel);
+    border: 2px dashed var(--border);
+    border-radius: 6px;
+    margin: 10px auto;
+    max-width: 720px;
+    color: var(--muted);
+  }
+  .io-label strong { color: var(--text); }
+
+  /* Vector visualization (heatmap-like) */
+  .vec-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+  }
+  .vec-label { min-width: 90px; color: var(--muted); }
+  .vec-cells { display: flex; gap: 2px; }
+  .vec-cell {
+    width: 22px; height: 22px;
+    border-radius: 3px;
+    transition: background 0.6s;
+  }
+
+  .note {
+    background: rgba(88, 166, 255, 0.08);
+    border-left: 3px solid var(--accent);
+    padding: 10px 14px;
+    border-radius: 4px;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+  .note .label { color: var(--accent); font-weight: 600; }
+
+  code {
+    background: var(--panel-2);
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <h1>Transformer の挙動を可視化</h1>
+  <p class="subtitle">入力 → 1層のブロック → 言語モデル全体の流れ</p>
+
+  <!-- ===================== Section 1: Single Block ===================== -->
+  <h2>① 1 層の Transformer ブロックの挙動</h2>
+  <p>
+    まずは <strong>1 層分</strong> の Transformer ブロックの中で、トークンがどう変換されていくのかを見ます。
+    「▶ 次のステップ」を押して、入力から出力までを追ってください。
+  </p>
+
+  <div class="panel">
+    <div class="legend">
+      <div class="legend-item"><span class="swatch" style="background:var(--pink)"></span>入力埋め込み x</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--yellow)"></span>Q / K / V</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--orange)"></span>Attention 出力</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--accent)"></span>Feed-Forward 出力</div>
+      <div class="legend-item"><span class="swatch" style="background:var(--green)"></span>ブロック出力 h</div>
+    </div>
+
+    <div class="controls">
+      <button class="primary" id="nextBtn">▶ 次のステップ</button>
+      <button id="resetBtn">⟲ リセット</button>
+      <button id="autoBtn">▶▶ 自動再生</button>
+    </div>
+
+    <div class="tokens-row" id="tokensRow">
+      <div class="token" data-idx="0">私</div>
+      <div class="token" data-idx="1">は</div>
+      <div class="token" data-idx="2">猫</div>
+      <div class="token" data-idx="3">です</div>
+    </div>
+
+    <div class="stage">
+      <svg id="blockSvg" width="820" height="640" viewBox="0 0 820 640">
+        <!-- Defs: arrowheads -->
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
+          </marker>
+          <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+          </marker>
+        </defs>
+
+        <!-- Input -->
+        <g id="g-input">
+          <rect x="310" y="20" width="200" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="48" text-anchor="middle" fill="#e6edf3" font-size="15" font-weight="600">入力 x  (各トークンのベクトル)</text>
+        </g>
+        <line id="ln-1" x1="410" y1="64" x2="410" y2="100" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Branching to Q/K/V -->
+        <g id="g-qkv">
+          <rect x="80"  y="110" width="160" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="160" y="138" text-anchor="middle" fill="#ffd33d" font-size="14" font-weight="600">Affine_Q → q</text>
+
+          <rect x="330" y="110" width="160" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="138" text-anchor="middle" fill="#ffd33d" font-size="14" font-weight="600">Affine_K → k</text>
+
+          <rect x="580" y="110" width="160" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="660" y="138" text-anchor="middle" fill="#ffd33d" font-size="14" font-weight="600">Affine_V → v</text>
+        </g>
+        <!-- branches -->
+        <path id="ln-2a" d="M 410,80 Q 410,90 160,110" fill="none" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+        <path id="ln-2b" d="M 410,80 L 410,110" fill="none" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+        <path id="ln-2c" d="M 410,80 Q 410,90 660,110" fill="none" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Attention -->
+        <line id="ln-3a" x1="160" y1="154" x2="350" y2="200" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+        <line id="ln-3b" x1="410" y1="154" x2="410" y2="200" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+        <line id="ln-3c" x1="660" y1="154" x2="470" y2="200" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <g id="g-attn">
+          <rect x="280" y="200" width="260" height="56" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="224" text-anchor="middle" fill="#ff9b3d" font-size="15" font-weight="600">Multi-Head Self-Attention</text>
+          <text x="410" y="244" text-anchor="middle" fill="#8b949e" font-size="12">softmax(q·kᵀ/√d) · v</text>
+        </g>
+        <line id="ln-4" x1="410" y1="256" x2="410" y2="300" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Residual + LN 1 -->
+        <g id="g-rn1">
+          <rect x="280" y="300" width="260" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="328" text-anchor="middle" fill="#e6edf3" font-size="14" font-weight="600">+ 残差接続  &amp;  LayerNorm</text>
+        </g>
+        <!-- Residual skip from input around attention -->
+        <path id="ln-skip1" d="M 600,42 Q 760,42 760,322 L 540,322" fill="none" stroke="#f778ba" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="770" y="180" fill="#f778ba" font-size="11" text-anchor="middle">残差</text>
+
+        <line id="ln-5" x1="410" y1="344" x2="410" y2="380" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- FFN -->
+        <g id="g-ffn">
+          <rect x="280" y="380" width="260" height="56" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="404" text-anchor="middle" fill="#58a6ff" font-size="15" font-weight="600">Feed-Forward (FFN)</text>
+          <text x="410" y="424" text-anchor="middle" fill="#8b949e" font-size="12">Affine → GELU → Affine</text>
+        </g>
+        <line id="ln-6" x1="410" y1="436" x2="410" y2="480" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Residual + LN 2 -->
+        <g id="g-rn2">
+          <rect x="280" y="480" width="260" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="508" text-anchor="middle" fill="#e6edf3" font-size="14" font-weight="600">+ 残差接続  &amp;  LayerNorm</text>
+        </g>
+        <path id="ln-skip2" d="M 220,322 Q 60,322 60,502 L 280,502" fill="none" stroke="#f778ba" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="50" y="412" fill="#f778ba" font-size="11" text-anchor="middle">残差</text>
+
+        <line id="ln-7" x1="410" y1="524" x2="410" y2="560" stroke="#30363d" stroke-width="2" marker-end="url(#arrow)"/>
+
+        <!-- Output -->
+        <g id="g-output">
+          <rect x="290" y="560" width="240" height="44" rx="8" fill="#1c2230" stroke="#30363d" stroke-width="1.5"/>
+          <text x="410" y="588" text-anchor="middle" fill="#3fb950" font-size="15" font-weight="600">出力 h  (次の層へ)</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="status" id="status">
+      <span class="step-label">Step 0 / 6</span>
+      <span id="statusText">「次のステップ」を押して、Transformer ブロックの内部処理を順に確認しましょう。</span>
+    </div>
+  </div>
+
+  <h3>各ステップの詳細</h3>
+  <div class="panel">
+    <div class="vec-row">
+      <span class="vec-label">入力 x</span>
+      <div class="vec-cells" id="vec-in"></div>
+    </div>
+    <div class="vec-row">
+      <span class="vec-label">Attention後</span>
+      <div class="vec-cells" id="vec-attn"></div>
+    </div>
+    <div class="vec-row">
+      <span class="vec-label">FFN後 (出力 h)</span>
+      <div class="vec-cells" id="vec-out"></div>
+    </div>
+    <div class="note">
+      <span class="label">読み方:</span> 各セルはトークン「猫」の隠れベクトルの1次元を表します(色が濃いほど大きい値)。
+      層を通るにつれて、表現が「文脈を取り込んだ」値に変化していくのが分かります。
+    </div>
+  </div>
+
+  <!-- ===================== Section 2: Stacked ===================== -->
+  <h2>② 言語モデル全体 (Transformer を N 層スタック)</h2>
+  <p>
+    1 つの Transformer ブロックを <strong>N 層積み重ねる</strong> と LLM になります。
+    各層を通るたびにトークン表現が「より深く文脈を取り込んだ」ものに変化していきます。
+    層をクリックすると、その層を通った直後のトークン表現の変化を観察できます。
+  </p>
+
+  <div class="panel">
+    <div class="io-label">
+      <strong>入力</strong>:  「私 は 猫 で」 → トークン埋め込み + 位置エンコーディング
+    </div>
+
+    <div class="stack-container" id="stackContainer"></div>
+
+    <div class="io-label">
+      <strong>出力</strong>:  最終層の隠れベクトル → Unembedding (Affine) → softmax → <code>「す」</code> を予測
+    </div>
+
+    <div class="controls" style="margin-top: 20px;">
+      <button class="primary" id="flowBtn">▶ 全層を順に通す</button>
+      <button id="flowResetBtn">⟲ リセット</button>
+    </div>
+
+    <div class="status" id="flowStatus">
+      <span class="step-label">Layer 0 / N</span>
+      <span id="flowStatusText">「全層を順に通す」を押すと、トークン表現が層ごとに変化していく様子を観察できます。</span>
+    </div>
+
+    <h3 style="margin-top: 28px;">トークン「猫」の表現が層ごとに変化していく様子</h3>
+    <div id="stackVecArea"></div>
+
+    <div class="note" style="margin-top: 20px;">
+      <span class="label">直感:</span>
+      <ul style="margin: 6px 0 0; padding-left: 20px;">
+        <li><strong>浅い層</strong>: 単語そのもの・品詞など低レベルな情報</li>
+        <li><strong>中間層</strong>: 構文・係り受け・近接の関係</li>
+        <li><strong>深い層</strong>: 意味・話者の意図・次に来るトークンに直結する抽象</li>
+      </ul>
+      層を重ねることで <em>「混ぜる(Attention) → 加工する(FFN)」</em> を N 回繰り返し、表現を段階的に洗練します。
+    </div>
+  </div>
+
+  <h2>まとめ</h2>
+  <div class="panel">
+    <ul>
+      <li><strong>1 層の中身</strong>: <code>x → Q/K/V → Attention → +残差/LN → FFN → +残差/LN → h</code></li>
+      <li><strong>Attention</strong> = トークン間の<strong>横の通信</strong>(文脈の取り込み)</li>
+      <li><strong>FFN</strong> = 各トークン内の<strong>縦の加工</strong>(取り込んだ情報の変換)</li>
+      <li><strong>言語モデル全体</strong> = この 1 層を <strong>N 段</strong>積んだもの。最終層の出力から次のトークンを予測する。</li>
+    </ul>
+  </div>
+
+</div>
+
+<script>
+// ============== Section 1: Single Block step-through ==============
+const steps = [
+  {
+    label: "Step 0 / 6",
+    text: "「次のステップ」を押して、Transformer ブロックの内部処理を順に確認しましょう。",
+    active: [],
+    tokens: [],
+  },
+  {
+    label: "Step 1 / 6 — 入力",
+    text: "各トークン (私 / は / 猫 / です) が、それぞれ埋め込みベクトル x として入力されます。",
+    active: ["g-input", "ln-1"],
+    tokens: [0,1,2,3],
+  },
+  {
+    label: "Step 2 / 6 — Q / K / V の生成",
+    text: "各トークンの x から、Affine 変換で 3 つのベクトル Q (探す側) / K (探される側) / V (中身) を作ります。",
+    active: ["g-qkv", "ln-2a", "ln-2b", "ln-2c"],
+    tokens: [0,1,2,3],
+  },
+  {
+    label: "Step 3 / 6 — Self-Attention",
+    text: "Q と K の内積で「どのトークンをどれだけ参照するか」のスコアを計算し、softmax で正規化 → V を重み付き和。トークン間で情報を混ぜます。",
+    active: ["ln-3a","ln-3b","ln-3c","g-attn","ln-4"],
+    tokens: [0,1,2,3],
+    update: "attn",
+  },
+  {
+    label: "Step 4 / 6 — 残差接続 + LayerNorm",
+    text: "Attention の出力に元の x を足し戻し (残差)、LayerNorm で正規化。勾配が流れやすくなり学習が安定します。",
+    active: ["g-rn1","ln-skip1","ln-5"],
+    tokens: [0,1,2,3],
+  },
+  {
+    label: "Step 5 / 6 — Feed-Forward",
+    text: "各トークンごとに独立して、2 層の Affine + 活性化 (GELU) を通します。取り込んだ情報を「加工」する工程です。",
+    active: ["g-ffn","ln-6"],
+    tokens: [0,1,2,3],
+    update: "ffn",
+  },
+  {
+    label: "Step 6 / 6 — 残差 + LN → 出力 h",
+    text: "もう一度残差 + LayerNorm を通り、ブロックの出力 h が完成。これが次の層への入力になります。",
+    active: ["g-rn2","ln-skip2","ln-7","g-output"],
+    tokens: [0,1,2,3],
+  },
+];
+
+let stepIdx = 0;
+let autoTimer = null;
+
+function applyActive(ids) {
+  document.querySelectorAll("#blockSvg [id]").forEach(el => {
+    if (!el.id.startsWith("g-") && !el.id.startsWith("ln-")) return;
+    el.style.opacity = "0.35";
+    // reset stroke
+    el.querySelectorAll("rect").forEach(r => { r.setAttribute("stroke", "#30363d"); r.setAttribute("stroke-width","1.5"); });
+    if (el.tagName === "line" || el.tagName === "path") {
+      el.setAttribute("stroke", el.id === "ln-skip1" || el.id === "ln-skip2" ? "#f778ba" : "#30363d");
+      el.setAttribute("marker-end", el.id === "ln-skip1" || el.id === "ln-skip2" ? "url(#arrow)" : "url(#arrow)");
+    }
+  });
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.opacity = "1";
+    el.querySelectorAll("rect").forEach(r => { r.setAttribute("stroke", "#58a6ff"); r.setAttribute("stroke-width","2.5"); });
+    if (el.tagName === "line" || el.tagName === "path") {
+      el.setAttribute("stroke", "#58a6ff");
+      el.setAttribute("marker-end", "url(#arrow-active)");
+    }
+  });
+}
+
+function setTokens(actives) {
+  document.querySelectorAll("#tokensRow .token").forEach(t => {
+    t.classList.toggle("active", actives.includes(parseInt(t.dataset.idx)));
+  });
+}
+
+// Initialize vector cells
+function makeCells(containerId, n=8) {
+  const c = document.getElementById(containerId);
+  c.innerHTML = "";
+  for (let i=0;i<n;i++) {
+    const d = document.createElement("div");
+    d.className = "vec-cell";
+    d.style.background = "#30363d";
+    c.appendChild(d);
+  }
+}
+makeCells("vec-in");
+makeCells("vec-attn");
+makeCells("vec-out");
+
+function paintVec(containerId, seed) {
+  const cells = document.querySelectorAll(`#${containerId} .vec-cell`);
+  cells.forEach((c, i) => {
+    const v = Math.abs(Math.sin(seed + i*1.7)) * 0.85 + 0.1;
+    const r = Math.round(88 + (255-88)*v);
+    const g = Math.round(166*(1-v) + 100*v);
+    const b = Math.round(255*(1-v) + 80*v);
+    c.style.background = `rgb(${r},${g},${b})`;
+  });
+}
+// initial: input vector visible
+paintVec("vec-in", 1.0);
+
+function renderStep() {
+  const s = steps[stepIdx];
+  document.querySelector("#status .step-label").textContent = s.label;
+  document.getElementById("statusText").textContent = s.text;
+  applyActive(s.active);
+  setTokens(s.tokens);
+  if (s.update === "attn") paintVec("vec-attn", 2.3);
+  if (s.update === "ffn") paintVec("vec-out", 4.1);
+}
+applyActive([]); // reset
+
+document.getElementById("nextBtn").addEventListener("click", () => {
+  stepIdx = (stepIdx + 1) % steps.length;
+  renderStep();
+});
+document.getElementById("resetBtn").addEventListener("click", () => {
+  stepIdx = 0;
+  renderStep();
+  paintVec("vec-in", 1.0);
+  document.querySelectorAll("#vec-attn .vec-cell, #vec-out .vec-cell").forEach(c => c.style.background = "#30363d");
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById("autoBtn").textContent = "▶▶ 自動再生"; }
+});
+document.getElementById("autoBtn").addEventListener("click", () => {
+  const btn = document.getElementById("autoBtn");
+  if (autoTimer) {
+    clearInterval(autoTimer); autoTimer = null; btn.textContent = "▶▶ 自動再生";
+  } else {
+    btn.textContent = "⏸ 一時停止";
+    autoTimer = setInterval(() => {
+      stepIdx = (stepIdx + 1) % steps.length;
+      renderStep();
+    }, 1800);
+  }
+});
+
+// ============== Section 2: Stacked layers ==============
+const N_LAYERS = 12;
+const stack = document.getElementById("stackContainer");
+const layerDescs = [
+  "字面・品詞などの低レベル特徴",
+  "近傍トークンとの関係を取得",
+  "局所的な句構造を把握",
+  "係り受け・主述関係",
+  "節境界の認識",
+  "短距離の依存関係",
+  "長距離の依存関係",
+  "意味の合成",
+  "文脈の統合",
+  "話者の意図・文体",
+  "次トークンに関わる抽象表現",
+  "予測直前の高レベル特徴",
+];
+for (let i=0;i<N_LAYERS;i++) {
+  const div = document.createElement("div");
+  div.className = "layer-block";
+  div.dataset.layer = i;
+  div.innerHTML = `
+    <span class="layer-num">層 ${i+1}</span>
+    <span class="layer-desc">${layerDescs[i]}</span>
+    <div class="layer-bar"><div class="layer-bar-fill" style="width:${(i+1)/N_LAYERS*100}%"></div></div>
+  `;
+  div.addEventListener("click", () => activateLayer(i));
+  stack.appendChild(div);
+}
+
+// Vec area for stack: shows how token "猫" evolves through layers
+const vecArea = document.getElementById("stackVecArea");
+for (let i=0;i<N_LAYERS;i++) {
+  const row = document.createElement("div");
+  row.className = "vec-row";
+  row.innerHTML = `<span class="vec-label">層 ${i+1} 通過後</span><div class="vec-cells" id="stack-vec-${i}"></div>`;
+  vecArea.appendChild(row);
+  const cells = row.querySelector(".vec-cells");
+  for (let j=0;j<12;j++) {
+    const c = document.createElement("div");
+    c.className = "vec-cell";
+    c.style.background = "#30363d";
+    cells.appendChild(c);
+  }
+}
+
+function paintStackVec(layer) {
+  const cells = document.querySelectorAll(`#stack-vec-${layer} .vec-cell`);
+  const seed = (layer + 1) * 0.6;
+  cells.forEach((c, i) => {
+    const v = Math.abs(Math.sin(seed + i*0.9 + Math.cos(layer*0.3))) * 0.85 + 0.1;
+    // gradient: shallow=pink, mid=blue, deep=green
+    let r,g,b;
+    const t = layer / (N_LAYERS-1);
+    if (t < 0.5) {
+      // pink -> blue
+      const u = t/0.5;
+      r = Math.round(247*(1-u) + 88*u);
+      g = Math.round(120*(1-u) + 166*u);
+      b = Math.round(186*(1-u) + 255*u);
+    } else {
+      // blue -> green
+      const u = (t-0.5)/0.5;
+      r = Math.round(88*(1-u) + 63*u);
+      g = Math.round(166*(1-u) + 185*u);
+      b = Math.round(255*(1-u) + 80*u);
+    }
+    const alpha = v;
+    c.style.background = `rgba(${r},${g},${b},${alpha})`;
+  });
+}
+
+function activateLayer(i) {
+  document.querySelectorAll(".layer-block").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".layer-block")[i].classList.add("active");
+  paintStackVec(i);
+  document.querySelector("#flowStatus .step-label").textContent = `Layer ${i+1} / ${N_LAYERS}`;
+  document.getElementById("flowStatusText").textContent =
+    `層 ${i+1} を通過: ${layerDescs[i]}。前の層からの隠れベクトルにさらに文脈情報が加わり、トークン「猫」の意味表現が更新されました。`;
+}
+
+let flowTimer = null;
+document.getElementById("flowBtn").addEventListener("click", () => {
+  if (flowTimer) { clearInterval(flowTimer); flowTimer = null; }
+  let i = 0;
+  document.querySelectorAll("#stackVecArea .vec-cell").forEach(c => c.style.background = "#30363d");
+  document.querySelectorAll(".layer-block").forEach(b => b.classList.remove("active"));
+  flowTimer = setInterval(() => {
+    if (i >= N_LAYERS) {
+      clearInterval(flowTimer); flowTimer = null;
+      document.querySelector("#flowStatus .step-label").textContent = `Layer ${N_LAYERS} / ${N_LAYERS} — 完了`;
+      document.getElementById("flowStatusText").textContent =
+        `最終層を通過。次に Unembedding (Affine) + softmax で語彙上の確率分布を出し、最も確率の高いトークン「す」を予測します。`;
+      return;
+    }
+    activateLayer(i);
+    i++;
+  }, 700);
+});
+document.getElementById("flowResetBtn").addEventListener("click", () => {
+  if (flowTimer) { clearInterval(flowTimer); flowTimer = null; }
+  document.querySelectorAll("#stackVecArea .vec-cell").forEach(c => c.style.background = "#30363d");
+  document.querySelectorAll(".layer-block").forEach(b => b.classList.remove("active"));
+  document.querySelector("#flowStatus .step-label").textContent = `Layer 0 / ${N_LAYERS}`;
+  document.getElementById("flowStatusText").textContent =
+    "「全層を順に通す」を押すと、トークン表現が層ごとに変化していく様子を観察できます。";
+});
+
+</script>
+</body>
+</html>

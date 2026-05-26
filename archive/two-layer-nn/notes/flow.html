@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>順伝播 / 逆伝播の流れ</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a2028;
+    --panel2: #232c38;
+    --border: #2a3441;
+    --text: #e6e6e6;
+    --muted: #8a96a3;
+    --accent: #5eb1ff;
+    --green: #6cd18f;
+    --orange: #ffa657;
+    --red: #ff7b72;
+    --purple: #c39bff;
+    --yellow: #f0d674;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro JP", "Hiragino Kaku Gothic ProN", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+
+  /* コントロール */
+  .controls {
+    display: flex; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 12px; border-radius: 8px; margin-bottom: 16px;
+  }
+  button {
+    background: var(--accent); color: #0a0e13; border: none;
+    padding: 8px 16px; border-radius: 6px; font-weight: 600;
+    cursor: pointer; font-size: 13px; transition: opacity .15s;
+  }
+  button:hover { opacity: 0.85; }
+  button:disabled { opacity: 0.3; cursor: not-allowed; }
+  button.secondary { background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  button.green { background: var(--green); }
+  button.orange { background: var(--orange); }
+  .step-counter { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .step-counter strong { color: var(--text); font-size: 16px; }
+
+  /* メインビュー */
+  .stage {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 24px;
+    overflow-x: auto;
+    margin-bottom: 16px;
+  }
+  .pipeline {
+    display: flex; align-items: stretch; gap: 4px;
+    min-width: 1000px;
+  }
+  .wire {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; min-width: 90px; padding: 8px 4px;
+    position: relative;
+  }
+  .wire-label {
+    font-size: 10px; color: var(--muted); margin-bottom: 4px;
+    text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  .value-fwd, .value-bwd {
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 12px; padding: 6px 8px; border-radius: 4px;
+    text-align: center; min-width: 80px; white-space: pre;
+    transition: all .3s;
+  }
+  .value-fwd {
+    background: rgba(108,209,143,0.12); color: var(--green);
+    border: 1px solid rgba(108,209,143,0.3);
+    margin-bottom: 6px;
+  }
+  .value-bwd {
+    background: rgba(255,166,87,0.12); color: var(--orange);
+    border: 1px solid rgba(255,166,87,0.3);
+  }
+  .value-fwd.active, .value-bwd.active {
+    box-shadow: 0 0 0 2px currentColor, 0 0 16px currentColor;
+    transform: scale(1.1);
+  }
+  .value-fwd.dim, .value-bwd.dim { opacity: 0.3; }
+
+  /* レイヤノード */
+  .layer-node {
+    background: var(--panel2);
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 12px;
+    min-width: 140px;
+    text-align: center;
+    position: relative;
+    transition: all .3s;
+  }
+  .layer-node.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(94,177,255,0.2), 0 0 24px rgba(94,177,255,0.3);
+    transform: translateY(-4px);
+  }
+  .layer-node.fwd-active { border-color: var(--green); box-shadow: 0 0 0 3px rgba(108,209,143,0.2); }
+  .layer-node.bwd-active { border-color: var(--orange); box-shadow: 0 0 0 3px rgba(255,166,87,0.2); }
+  .layer-name { font-weight: bold; color: var(--accent); font-size: 14px; margin-bottom: 4px; }
+  .layer-op { font-family: "SF Mono", Menlo, monospace; font-size: 11px; color: var(--muted); }
+  .layer-stored {
+    font-size: 10px; color: var(--purple); margin-top: 8px;
+    font-family: "SF Mono", Menlo, monospace;
+    background: rgba(195,155,255,0.08); padding: 3px 6px;
+    border-radius: 3px; display: inline-block;
+  }
+
+  /* 矢印 */
+  .arrow-row { display: flex; justify-content: center; gap: 4px; margin: 4px 0; }
+  .arrow-fwd { color: var(--green); font-size: 18px; opacity: 0.4; transition: opacity .3s; }
+  .arrow-fwd.active { opacity: 1; animation: pulse-fwd 1s ease-out; }
+  .arrow-bwd { color: var(--orange); font-size: 18px; opacity: 0.4; transition: opacity .3s; }
+  .arrow-bwd.active { opacity: 1; animation: pulse-bwd 1s ease-out; }
+  @keyframes pulse-fwd {
+    0% { transform: translateX(-12px); opacity: 0; }
+    50% { opacity: 1; }
+    100% { transform: translateX(0); opacity: 1; }
+  }
+  @keyframes pulse-bwd {
+    0% { transform: translateX(12px); opacity: 0; }
+    50% { opacity: 1; }
+    100% { transform: translateX(0); opacity: 1; }
+  }
+
+  /* 説明パネル */
+  .explanation {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 20px; margin-bottom: 16px;
+    min-height: 200px;
+  }
+  .step-title {
+    font-size: 18px; font-weight: bold;
+    margin: 0 0 12px; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .step-title.fwd { color: var(--green); }
+  .step-title.bwd { color: var(--orange); }
+  .step-body { font-size: 14px; }
+  .step-body code {
+    background: #0a0e13; padding: 2px 6px; border-radius: 3px;
+    font-size: 12px; color: var(--yellow);
+  }
+  .compute {
+    background: #0a0e13; padding: 12px 16px; border-radius: 6px;
+    font-family: "SF Mono", Menlo, monospace; font-size: 13px;
+    margin: 10px 0; border-left: 3px solid var(--accent);
+    white-space: pre; overflow-x: auto;
+  }
+  .insight {
+    background: rgba(195,155,255,0.08);
+    border-left: 3px solid var(--purple);
+    padding: 10px 14px; border-radius: 4px;
+    margin-top: 12px; font-size: 13px;
+  }
+  .insight strong { color: var(--purple); }
+
+  /* 凡例 */
+  .legend {
+    display: flex; gap: 16px; flex-wrap: wrap;
+    font-size: 12px; color: var(--muted);
+    padding: 8px 12px; background: var(--panel);
+    border-radius: 6px; margin-bottom: 16px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-swatch { width: 14px; height: 14px; border-radius: 3px; }
+  .sw-fwd { background: rgba(108,209,143,0.3); border: 1px solid var(--green); }
+  .sw-bwd { background: rgba(255,166,87,0.3); border: 1px solid var(--orange); }
+  .sw-stored { background: rgba(195,155,255,0.2); border: 1px solid var(--purple); }
+</style>
+</head>
+<body>
+
+<h1>🎬 順伝播 / 逆伝播の流れ — 数値で追う</h1>
+<p class="lead">具体的な数値を流して、各レイヤで何が起きているかを1ステップずつ見ます。矢印の方向と色に注目。</p>
+
+<div class="legend">
+  <div class="legend-item"><span class="legend-swatch sw-fwd"></span>順伝播の値 (forward)</div>
+  <div class="legend-item"><span class="legend-swatch sw-bwd"></span>逆伝播の勾配 (backward)</div>
+  <div class="legend-item"><span class="legend-swatch sw-stored"></span>レイヤが保存する値</div>
+  <div class="legend-item">→ forward / ← backward</div>
+</div>
+
+<div class="controls">
+  <button id="btn-prev" class="secondary">◀ 戻る</button>
+  <button id="btn-next">次へ ▶</button>
+  <button id="btn-play" class="green">▶ 自動再生</button>
+  <button id="btn-reset" class="secondary">⟲ リセット</button>
+  <div class="step-counter">ステップ <strong id="step-num">0</strong> / <span id="step-total">10</span></div>
+</div>
+
+<div class="stage">
+  <div class="pipeline" id="pipeline">
+    <!-- 動的に生成 -->
+  </div>
+</div>
+
+<div class="explanation" id="explanation">
+  <div class="step-title">スタート</div>
+  <div class="step-body">「次へ ▶」を押して、入力 <code>x</code> がネットワークを通って Loss まで進み、勾配が逆向きに流れて戻ってくる様子を見てみよう。</div>
+</div>
+
+<script>
+// ============== 数値例: 1サンプル, 2次元入力, 隠れ層3, 出力2クラス ==============
+// 値は手で計算済み。読みやすさのため小数2桁に丸める。
+
+const data = {
+  x:  [[1.0, 0.5]],                       // (1,2) 入力
+  W1: [[0.2, -0.4, 0.6], [0.1, 0.3, -0.2]], // (2,3)
+  b1: [0.1, 0.0, -0.1],                   // (3,)
+  // a1 = x·W1+b1 = [1.0*0.2+0.5*0.1+0.1, 1.0*(-0.4)+0.5*0.3+0, 1.0*0.6+0.5*(-0.2)-0.1]
+  //              = [0.35, -0.25, 0.40]
+  a1: [[0.35, -0.25, 0.40]],
+  // ReLU(a1) → mask: [-0.25] は0に
+  z1: [[0.35, 0.0, 0.40]],
+  mask: [[false, true, false]],           // True = 0に潰された場所
+  W2: [[0.5, -0.3], [0.2, 0.4], [-0.1, 0.6]], // (3,2)
+  b2: [0.0, 0.1],
+  // a2 = z1·W2+b2
+  // = [0.35*0.5 + 0*0.2 + 0.40*(-0.1) + 0, 0.35*(-0.3)+0*0.4+0.40*0.6+0.1]
+  // = [0.135, 0.235]
+  a2: [[0.135, 0.235]],
+  // softmax(a2): exp([0.135, 0.235]) = [1.144, 1.265], sum=2.409
+  // y = [0.475, 0.525]
+  y: [[0.475, 0.525]],
+  t: [[0, 1]],                            // 正解は class 1
+  // Loss = -log(0.525) = 0.644
+  loss: 0.644,
+  // ====== backward ======
+  // dout from SoftmaxWithLoss: (y - t) / batch = [0.475, -0.475]
+  dout_swl: [[0.475, -0.475]],
+  // dz1 = dout · W2ᵀ = [0.475*0.5 + (-0.475)*(-0.3), 0.475*0.2+(-0.475)*0.4, 0.475*(-0.1)+(-0.475)*0.6]
+  //     = [0.380, -0.095, -0.333]
+  dz1: [[0.380, -0.095, -0.333]],
+  // dW2 = z1ᵀ · dout = [[0.35*0.475, 0.35*(-0.475)], [0, 0], [0.40*0.475, 0.40*(-0.475)]]
+  dW2: [[0.166, -0.166], [0.000, 0.000], [0.190, -0.190]],
+  db2: [0.475, -0.475],
+  // ReLU backward: mask True の場所は 0 に
+  da1: [[0.380, 0.0, -0.333]],
+  // dx = da1 · W1ᵀ
+  // = [0.380*0.2 + 0*(-0.4) + (-0.333)*0.6, 0.380*0.1 + 0*0.3 + (-0.333)*(-0.2)]
+  // = [-0.124, 0.105]
+  dx: [[-0.124, 0.105]],
+  dW1: [[0.380, 0.0, -0.333], [0.190, 0.0, -0.167]],
+  db1: [0.380, 0.0, -0.333],
+};
+
+// 行列を整形 (boolean も扱う)
+const fmtVal = (x) => {
+  if (typeof x === 'boolean') return x ? ' T' : ' F';
+  return x.toFixed(2);
+};
+const fmt = (v) => {
+  if (typeof v === 'number') return v.toFixed(3);
+  if (typeof v === 'boolean') return v ? 'T' : 'F';
+  if (Array.isArray(v[0])) {
+    return v.map(row => '[' + row.map(fmtVal).join(', ') + ']').join('\n');
+  }
+  return '[' + v.map(fmtVal).join(', ') + ']';
+};
+
+// ============== ステップ定義 ==============
+const steps = [
+  {
+    phase: 'init', active: null, fwd: ['x'], bwd: [], stored: {},
+    title: 'スタート: 入力 x',
+    body: `入力データ <code>x = ${fmt(data.x)}</code> が用意された状態。
+これがネットワークの左端から右へ流れていきます。`,
+    insight: `今回は <strong>1サンプル × 2次元</strong> の小さな例。<br>
+最終的に2クラス分類(正解は class 1)で損失を計算します。`
+  },
+  // ---- FORWARD ----
+  {
+    phase: 'fwd', layer: 'affine1', active: 'affine1',
+    fwd: ['x', 'a1'], bwd: [], stored: { affine1: 'x, W1, b1' },
+    title: '① Affine1 順伝播',
+    body: `Affine1 が <code>x</code> を受け取り、<strong>線形変換</strong>して <code>a1</code> を出力。`,
+    compute: `a1 = x · W1 + b1
+     = ${fmt(data.x)} · ${fmt(data.W1)} + ${fmt(data.b1)}
+     = ${fmt(data.a1)}`,
+    insight: `Affine レイヤは backward で <code>x</code> を使うので、forward 時に <code>self.x</code> に保存しておく。`
+  },
+  {
+    phase: 'fwd', layer: 'relu', active: 'relu',
+    fwd: ['x', 'a1', 'z1'], bwd: [], stored: { affine1: 'x, W1, b1', relu: 'mask' },
+    title: '② ReLU 順伝播',
+    body: `ReLU は「マイナスを0に、プラスはそのまま」というシンプルなスイッチ。
+<code>a1</code> の負の要素 (-0.25) が 0 に潰されます。`,
+    compute: `z1 = ReLU(a1) = max(0, a1)
+   入力 a1 = ${fmt(data.a1)}
+   mask  = ${fmt(data.mask)}     ← True が「潰した」場所
+   z1    = ${fmt(data.z1)}`,
+    insight: `<strong>mask を保存しておくのがミソ</strong>。
+逆伝播でも「潰した場所」を覚えていないと勾配を 0 にできない。`
+  },
+  {
+    phase: 'fwd', layer: 'affine2', active: 'affine2',
+    fwd: ['x', 'a1', 'z1', 'a2'], bwd: [],
+    stored: { affine1: 'x, W1, b1', relu: 'mask', affine2: 'z1, W2, b2' },
+    title: '③ Affine2 順伝播',
+    body: `今度は <code>z1</code> を入力にして 2 つ目の Affine。3次元 → 2次元(クラス数)に変換。`,
+    compute: `a2 = z1 · W2 + b2
+     = ${fmt(data.z1)} · ${fmt(data.W2)} + ${fmt(data.b2)}
+     = ${fmt(data.a2)}`,
+    insight: `この時点の <code>a2</code> はまだ確率ではなく、ただの実数(ロジット)。次の Softmax で確率化する。`
+  },
+  {
+    phase: 'fwd', layer: 'swl', active: 'swl',
+    fwd: ['x', 'a1', 'z1', 'a2', 'loss'], bwd: [],
+    stored: { affine1: 'x, W1, b1', relu: 'mask', affine2: 'z1, W2, b2', swl: 'y, t' },
+    title: '④ Softmax-with-Loss 順伝播',
+    body: `2つの仕事を一度にやる: <strong>(a)</strong> Softmax で確率化 → <strong>(b)</strong> 教師ラベル <code>t</code> との交差エントロピー誤差を計算。`,
+    compute: `y = softmax(a2) = ${fmt(data.y)}    ← 確率分布 (合計1)
+t = ${fmt(data.t)}                    ← 正解は class 1
+L = -Σ t · log(y) = -log(0.525) = ${fmt(data.loss)}`,
+    insight: `<strong>Loss はスカラ値!</strong> ここから先は1つの数字。
+予測 y[1]=0.525 を 1.0 に近づけたいので、L を下げるように学習する。`
+  },
+  // ---- BACKWARD ----
+  {
+    phase: 'bwd', layer: 'swl', active: 'swl',
+    fwd: ['x', 'a1', 'z1', 'a2', 'loss'].map(k => ({ k, dim: true })),
+    bwd: ['dout_swl'],
+    stored: { affine1: 'x, W1, b1', relu: 'mask', affine2: 'z1, W2, b2', swl: 'y, t' },
+    title: '⑤ Softmax-with-Loss 逆伝播 ⭐',
+    body: `ここから流れが逆向きに! 末端から <strong>「予測 − 正解」</strong> という驚くほどシンプルな勾配が出てきます。`,
+    compute: `dout = (y - t) / batch_size
+     = (${fmt(data.y)} - ${fmt(data.t)}) / 1
+     = ${fmt(data.dout_swl)}`,
+    insight: `<strong>この式の美しさが Softmax+CrossEntropy を一体化する理由</strong>。
+別々に微分すると複雑、合体させると「ズレ」がそのまま勾配になる。`
+  },
+  {
+    phase: 'bwd', layer: 'affine2', active: 'affine2',
+    fwd: ['x', 'a1', 'z1', 'a2', 'loss'].map(k => ({ k, dim: true })),
+    bwd: ['dout_swl', 'dz1'],
+    stored: { affine1: 'x, W1, b1', relu: 'mask', affine2: 'z1, W2, b2, dW2, db2', swl: 'y, t' },
+    title: '⑥ Affine2 逆伝播',
+    body: `Affine の逆伝播は3つの勾配を計算する: <br>
+<strong>下流に流す勾配 dz1</strong> と、<strong>学習用の dW2, db2</strong>。`,
+    compute: `dz1 = dout · W2ᵀ        = ${fmt(data.dz1)}    ← 下流に流す
+dW2 = z1ᵀ · dout       = ${fmt(data.dW2)}    ← 重みの勾配
+db2 = sum(dout, axis=0) = ${fmt(data.db2)}    ← バイアスの勾配`,
+    insight: `MulLayer の「相方を掛ける」が行列版になっただけ。
+ただし <strong>転置(ᵀ)で形を合わせる</strong> 必要がある。
+<code>dW2, db2</code> は self に保存 → 後で W2 ← W2 − lr · dW2 で更新。`
+  },
+  {
+    phase: 'bwd', layer: 'relu', active: 'relu',
+    fwd: ['x', 'a1', 'z1', 'a2', 'loss'].map(k => ({ k, dim: true })),
+    bwd: ['dout_swl', 'dz1', 'da1'],
+    stored: { affine1: 'x, W1, b1', relu: 'mask', affine2: 'z1, W2, b2, dW2, db2', swl: 'y, t' },
+    title: '⑦ ReLU 逆伝播',
+    body: `forward で保存しておいた <code>mask</code> を使い、<strong>潰した場所の勾配を 0 にする</strong>だけ。それ以外は素通り。`,
+    compute: `da1 = dz1.copy()
+da1[mask] = 0    ← forward で 0 に潰した位置(index=1)
+入力  dz1  = ${fmt(data.dz1)}
+mask     = ${fmt(data.mask)}
+出力  da1  = ${fmt(data.da1)}`,
+    insight: `<strong>マイナスだった所には勾配を流さない</strong> = そのニューロンは「死んでいた」ので学習に寄与しない。
+これが ReLU のスパース性の正体。`
+  },
+  {
+    phase: 'bwd', layer: 'affine1', active: 'affine1',
+    fwd: ['x', 'a1', 'z1', 'a2', 'loss'].map(k => ({ k, dim: true })),
+    bwd: ['dout_swl', 'dz1', 'da1', 'dx'],
+    stored: { affine1: 'x, W1, b1, dW1, db1', relu: 'mask', affine2: 'z1, W2, b2, dW2, db2', swl: 'y, t' },
+    title: '⑧ Affine1 逆伝播',
+    body: `最後の Affine。同じく <code>dx, dW1, db1</code> を計算。<code>dx</code> は入力にまで届く勾配 (今回は使わないが連鎖を完成させる)。`,
+    compute: `dx  = da1 · W1ᵀ        = ${fmt(data.dx)}
+dW1 = xᵀ · da1         = ${fmt(data.dW1)}
+db1 = sum(da1, axis=0) = ${fmt(data.db1)}`,
+    insight: `これで <strong>全レイヤの W, b に対する勾配が揃った</strong>。
+あとは SGD で <code>W ← W − lr · dW</code> と更新するだけ。これが「学習」の正体。`
+  },
+  {
+    phase: 'done', active: null,
+    fwd: ['x', 'a1', 'z1', 'a2', 'loss'].map(k => ({ k, dim: true })),
+    bwd: ['dout_swl', 'dz1', 'da1', 'dx'],
+    stored: { affine1: 'dW1, db1', affine2: 'dW2, db2' },
+    title: '🎉 完了: 1イテレーションの全体像',
+    body: `右へ forward、左へ backward。<strong>これを何千・何万回繰り返すのが「学習」</strong>。
+各レイヤは「自分の仕事」(forward と backward) だけを知っていればよく、互いに疎結合。
+だからレイヤをレゴのように差し替えたり積み増したりできる。`,
+    insight: `<strong>あなたが書く各レイヤクラスは、この絵の中の1つの箱に過ぎない</strong>。
+forward と backward を定義する → 後はループに任せれば動く。
+これが計算グラフ + 誤差逆伝播の威力。`
+  }
+];
+
+// ============== レンダリング ==============
+const layers = [
+  { id: 'affine1', name: 'Affine 1', op: 'x·W₁+b₁' },
+  { id: 'relu',    name: 'ReLU',     op: 'max(0,x)' },
+  { id: 'affine2', name: 'Affine 2', op: 'x·W₂+b₂' },
+  { id: 'swl',     name: 'Softmax\n-with-Loss', op: 'CE loss' },
+];
+const wires = [
+  { fwd: 'x',    bwd: 'dx',       label: 'x',    bwdLabel: 'dx' },
+  { fwd: 'a1',   bwd: 'da1',      label: 'a1',   bwdLabel: 'da1' },
+  { fwd: 'z1',   bwd: 'dz1',      label: 'z1',   bwdLabel: 'dz1' },
+  { fwd: 'a2',   bwd: 'dout_swl', label: 'a2',   bwdLabel: 'dout' },
+  { fwd: 'loss', bwd: null,       label: 'L',    bwdLabel: null },
+];
+
+function renderPipeline() {
+  const pipe = document.getElementById('pipeline');
+  pipe.innerHTML = '';
+  for (let i = 0; i < wires.length; i++) {
+    // wire
+    const w = wires[i];
+    const wireDiv = document.createElement('div');
+    wireDiv.className = 'wire';
+    wireDiv.innerHTML = `
+      <div class="wire-label">${w.label}</div>
+      <div class="value-fwd" id="fwd-${w.fwd}">${fmt(data[w.fwd])}</div>
+      ${w.bwd ? `<div class="value-bwd" id="bwd-${w.bwd}">${fmt(data[w.bwd])}</div>` : '<div style="height:30px"></div>'}
+    `;
+    pipe.appendChild(wireDiv);
+    // layer (between wires)
+    if (i < layers.length) {
+      const L = layers[i];
+      const layerDiv = document.createElement('div');
+      layerDiv.className = 'layer-node';
+      layerDiv.id = `layer-${L.id}`;
+      layerDiv.innerHTML = `
+        <div class="layer-name">${L.name.replace('\n','<br>')}</div>
+        <div class="layer-op">${L.op}</div>
+        <div class="arrow-row">
+          <span class="arrow-fwd" id="arr-fwd-${L.id}">▶</span>
+          <span class="arrow-bwd" id="arr-bwd-${L.id}">◀</span>
+        </div>
+        <div class="layer-stored" id="stored-${L.id}" style="display:none"></div>
+      `;
+      pipe.appendChild(layerDiv);
+    }
+  }
+}
+
+let cur = 0;
+function render() {
+  const s = steps[cur];
+  document.getElementById('step-num').textContent = cur;
+  document.getElementById('step-total').textContent = steps.length - 1;
+
+  // forward values
+  wires.forEach(w => {
+    const el = document.getElementById('fwd-' + w.fwd);
+    el.classList.remove('active', 'dim');
+    const inFwd = s.fwd.find(f => (typeof f === 'string' ? f : f.k) === w.fwd);
+    if (!inFwd) {
+      el.style.visibility = 'hidden';
+    } else {
+      el.style.visibility = 'visible';
+      if (typeof inFwd !== 'string' && inFwd.dim) el.classList.add('dim');
+      // 最後に追加された値を active に
+      const lastFwd = s.fwd[s.fwd.length - 1];
+      const lastKey = typeof lastFwd === 'string' ? lastFwd : lastFwd.k;
+      if (s.phase === 'fwd' && w.fwd === lastKey) el.classList.add('active');
+    }
+  });
+
+  // backward values
+  wires.forEach(w => {
+    if (!w.bwd) return;
+    const el = document.getElementById('bwd-' + w.bwd);
+    el.classList.remove('active');
+    if (!s.bwd.includes(w.bwd)) {
+      el.style.visibility = 'hidden';
+    } else {
+      el.style.visibility = 'visible';
+      const lastBwd = s.bwd[s.bwd.length - 1];
+      if (s.phase === 'bwd' && w.bwd === lastBwd) el.classList.add('active');
+    }
+  });
+
+  // layers
+  layers.forEach(L => {
+    const node = document.getElementById('layer-' + L.id);
+    node.classList.remove('active', 'fwd-active', 'bwd-active');
+    if (s.active === L.id) {
+      if (s.phase === 'fwd') node.classList.add('fwd-active');
+      else if (s.phase === 'bwd') node.classList.add('bwd-active');
+      else node.classList.add('active');
+    }
+    // stored
+    const storedEl = document.getElementById('stored-' + L.id);
+    if (s.stored[L.id]) {
+      storedEl.style.display = 'inline-block';
+      storedEl.textContent = '💾 ' + s.stored[L.id];
+    } else {
+      storedEl.style.display = 'none';
+    }
+    // arrows
+    const arrF = document.getElementById('arr-fwd-' + L.id);
+    const arrB = document.getElementById('arr-bwd-' + L.id);
+    arrF.classList.toggle('active', s.phase === 'fwd' && s.active === L.id);
+    arrB.classList.toggle('active', s.phase === 'bwd' && s.active === L.id);
+  });
+
+  // explanation
+  const expl = document.getElementById('explanation');
+  const titleClass = s.phase === 'fwd' ? 'fwd' : s.phase === 'bwd' ? 'bwd' : '';
+  expl.innerHTML = `
+    <div class="step-title ${titleClass}">${s.title}</div>
+    <div class="step-body">${s.body}</div>
+    ${s.compute ? `<div class="compute">${s.compute}</div>` : ''}
+    ${s.insight ? `<div class="insight">${s.insight}</div>` : ''}
+  `;
+
+  document.getElementById('btn-prev').disabled = cur === 0;
+  document.getElementById('btn-next').disabled = cur === steps.length - 1;
+}
+
+document.getElementById('btn-next').onclick = () => { if (cur < steps.length - 1) cur++; render(); };
+document.getElementById('btn-prev').onclick = () => { if (cur > 0) cur--; render(); };
+document.getElementById('btn-reset').onclick = () => { cur = 0; render(); };
+
+let playing = false, timer = null;
+document.getElementById('btn-play').onclick = (e) => {
+  if (playing) {
+    clearInterval(timer); playing = false;
+    e.target.textContent = '▶ 自動再生';
+  } else {
+    playing = true;
+    e.target.textContent = '⏸ 停止';
+    timer = setInterval(() => {
+      if (cur < steps.length - 1) { cur++; render(); }
+      else { clearInterval(timer); playing = false; e.target.textContent = '▶ 自動再生'; }
+    }, 1800);
+  }
+};
+
+renderPipeline();
+render();
+</script>
+
+</body>
+</html>

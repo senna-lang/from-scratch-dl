@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>レイヤ実装の全体像</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a2028;
+    --border: #2a3441;
+    --text: #e6e6e6;
+    --muted: #8a96a3;
+    --accent: #5eb1ff;
+    --green: #6cd18f;
+    --orange: #ffa657;
+    --red: #ff7b72;
+    --purple: #c39bff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro JP", "Hiragino Kaku Gothic ProN", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+  }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 32px 0 12px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  h3 { font-size: 16px; margin: 16px 0 8px; color: var(--purple); }
+  .lead { color: var(--muted); margin-bottom: 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin: 12px 0; }
+
+  /* 全体フロー図 */
+  .pipeline {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    overflow-x: auto;
+    padding: 24px 12px;
+    background: var(--panel);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .layer-box {
+    min-width: 130px;
+    flex: 1;
+    background: #232c38;
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    text-align: center;
+    position: relative;
+    transition: transform .15s, box-shadow .15s;
+    cursor: pointer;
+  }
+  .layer-box:hover { transform: translateY(-2px); box-shadow: 0 4px 16px rgba(94,177,255,0.2); border-color: var(--accent); }
+  .layer-box .name { font-weight: bold; color: var(--accent); font-size: 14px; }
+  .layer-box .role { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .arrow {
+    display: flex; align-items: center; padding: 0 6px;
+    color: var(--green); font-size: 24px; font-weight: bold;
+  }
+  .arrow-back { color: var(--orange); }
+
+  .flow-label { text-align: center; margin: 8px 0; font-size: 13px; }
+  .forward-label { color: var(--green); }
+  .backward-label { color: var(--orange); }
+
+  /* レイヤ詳細カード */
+  .layers-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .layer-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px;
+  }
+  .layer-card h3 { margin-top: 0; color: var(--accent); }
+  .formula { background: #0a0e13; padding: 10px 14px; border-radius: 4px; font-family: "SF Mono", Menlo, monospace; font-size: 13px; margin: 6px 0; border-left: 3px solid var(--purple); }
+  .formula.fwd { border-left-color: var(--green); }
+  .formula.bwd { border-left-color: var(--orange); }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-right: 6px; }
+  .tag.fwd { background: rgba(108,209,143,0.2); color: var(--green); }
+  .tag.bwd { background: rgba(255,166,87,0.2); color: var(--orange); }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; font-style: italic; }
+
+  /* 進捗トラッカー */
+  .progress { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 24px; }
+  .step { padding: 6px 12px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); }
+  .step.done { background: rgba(108,209,143,0.15); color: var(--green); border-color: var(--green); }
+  .step.current { background: rgba(94,177,255,0.15); color: var(--accent); border-color: var(--accent); }
+  .step.todo { color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+  th, td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--accent); font-weight: 600; }
+  td code { background: #0a0e13; padding: 2px 6px; border-radius: 3px; font-size: 12px; }
+
+  .key-insight { background: rgba(195,155,255,0.08); border-left: 3px solid var(--purple); padding: 12px 16px; margin: 12px 0; border-radius: 4px; }
+  .key-insight strong { color: var(--purple); }
+</style>
+</head>
+<body>
+
+<h1>🧠 レイヤ実装の全体像</h1>
+<p class="lead">『ゼロから作るDeep Learning』5章 — 計算グラフ × 誤差逆伝播法でニューラルネットを組み立てる地図</p>
+
+<h2>📍 今どこにいる?</h2>
+<div class="progress">
+  <span class="step done">✓ MulLayer / AddLayer (りんご問題)</span>
+  <span class="step current">→ ReLU / Sigmoid</span>
+  <span class="step todo">Affine</span>
+  <span class="step todo">Softmax-with-Loss</span>
+  <span class="step todo">TwoLayerNet で全結合</span>
+  <span class="step todo">学習ループ (SGD)</span>
+</div>
+
+<div class="key-insight">
+<strong>核となるアイデア</strong>: ニューラルネットは「forward / backward を持つレイヤをパイプラインで繋ぐ」だけ。
+今やった MulLayer/AddLayer と <em>構造はまったく同じ</em>。違うのはレイヤの中身(計算式)だけ。
+</div>
+
+<h2>🔗 ニューラルネット全体のパイプライン</h2>
+<p>最終的に作る2層ニューラルネットの「forward(順伝播)」と「backward(逆伝播)」の流れ。各レイヤをクリックで詳細表示。</p>
+
+<div class="flow-label forward-label">━━━━━ forward (推論・損失計算) ━━━━━▶</div>
+<div class="pipeline">
+  <div class="layer-box" onclick="document.getElementById('affine1').scrollIntoView({behavior:'smooth'})">
+    <div class="name">Affine 1</div>
+    <div class="role">x·W₁ + b₁</div>
+  </div>
+  <div class="arrow">▶</div>
+  <div class="layer-box" onclick="document.getElementById('relu').scrollIntoView({behavior:'smooth'})">
+    <div class="name">ReLU</div>
+    <div class="role">活性化</div>
+  </div>
+  <div class="arrow">▶</div>
+  <div class="layer-box" onclick="document.getElementById('affine2').scrollIntoView({behavior:'smooth'})">
+    <div class="name">Affine 2</div>
+    <div class="role">x·W₂ + b₂</div>
+  </div>
+  <div class="arrow">▶</div>
+  <div class="layer-box" onclick="document.getElementById('swl').scrollIntoView({behavior:'smooth'})">
+    <div class="name">Softmax<br>-with-Loss</div>
+    <div class="role">確率化 + 誤差</div>
+  </div>
+  <div class="arrow">▶</div>
+  <div class="layer-box" style="background:#3a2828; border-color: var(--red);">
+    <div class="name" style="color: var(--red);">Loss L</div>
+    <div class="role">スカラ値</div>
+  </div>
+</div>
+<div class="flow-label backward-label">◀━━━━━ backward (勾配を逆向きに伝播) ━━━━━</div>
+
+<div class="key-insight">
+<strong>逆伝播は forward の逆順で呼ぶだけ</strong>。各レイヤが <code>backward(dout) → dx</code> を返し、それが次のレイヤの dout になる。
+連鎖律 (chain rule) を <em>レイヤ単位</em> でカプセル化したのが計算グラフのキモ。
+</div>
+
+<h2>🧩 これから実装する4つのレイヤ</h2>
+<div class="layers-grid">
+
+  <div class="layer-card" id="relu">
+    <h3>① ReLU レイヤ</h3>
+    <p style="color:var(--muted);font-size:13px;">「マイナスは0、プラスはそのまま」のスイッチ的レイヤ。最もよく使われる活性化関数。</p>
+    <div><span class="tag fwd">forward</span></div>
+    <div class="formula fwd">y = x if x &gt; 0 else 0</div>
+    <div><span class="tag bwd">backward</span></div>
+    <div class="formula bwd">dx = dout if x &gt; 0 else 0</div>
+    <div class="note">保持するのは「x ≤ 0 だった位置」のマスクだけ。マスク True の場所の勾配を 0 に潰す。</div>
+  </div>
+
+  <div class="layer-card" id="sigmoid">
+    <h3>② Sigmoid レイヤ</h3>
+    <p style="color:var(--muted);font-size:13px;">出力を (0, 1) に押し込むなめらかなS字曲線。歴史的によく使われた活性化関数。</p>
+    <div><span class="tag fwd">forward</span></div>
+    <div class="formula fwd">y = 1 / (1 + exp(-x))</div>
+    <div><span class="tag bwd">backward</span></div>
+    <div class="formula bwd">dx = dout * y * (1 - y)</div>
+    <div class="note">微分式に <em>出力 y そのもの</em> が現れる → forward 時に y を保存しておくのがポイント。</div>
+  </div>
+
+  <div class="layer-card" id="affine1">
+    <h3>③ Affine レイヤ (Affine 1 & Affine 2 で共通)</h3>
+    <p style="color:var(--muted);font-size:13px;">行列積 + バイアス加算。NNの「重みづけ和」の本体で、学習対象の <strong>W, b</strong> を持つ唯一のレイヤ。</p>
+    <div><span class="tag fwd">forward</span></div>
+    <div class="formula fwd">Y = X · W + b</div>
+    <div><span class="tag bwd">backward</span></div>
+    <div class="formula bwd">dX = dout · Wᵀ
+dW = Xᵀ · dout
+db = sum(dout, axis=0)</div>
+    <div class="note">MulLayer の行列版。「相方を掛ける」発想は同じ、ただし転置(ᵀ)で形を合わせる必要がある。</div>
+  </div>
+
+  <div class="layer-card" id="affine2">
+    <h3>(参考) Affine 1 と Affine 2 の違い</h3>
+    <p style="color:var(--muted);font-size:13px;">構造は同じ、サイズが違うだけ。</p>
+    <table>
+      <tr><th></th><th>W shape</th><th>役割</th></tr>
+      <tr><td>Affine 1</td><td>(784, 100)</td><td>入力→隠れ層</td></tr>
+      <tr><td>Affine 2</td><td>(100, 10)</td><td>隠れ層→出力</td></tr>
+    </table>
+    <div class="note">MNIST(28×28画像→10クラス)を想定。Affine 1 → ReLU → Affine 2 が最小2層NN。</div>
+  </div>
+
+  <div class="layer-card" id="swl" style="grid-column: 1 / -1;">
+    <h3>④ Softmax-with-Loss レイヤ ⭐ (一番大事)</h3>
+    <p style="color:var(--muted);font-size:13px;">Softmax(出力を確率に変換) と Cross-Entropy Error(損失) を <em>一体化</em> したレイヤ。学習用ネットの末端に置く。</p>
+    <div><span class="tag fwd">forward</span></div>
+    <div class="formula fwd">y = softmax(x)        # 確率に変換
+L = -Σ t · log(y)     # 教師ラベル t との交差エントロピー</div>
+    <div><span class="tag bwd">backward</span></div>
+    <div class="formula bwd">dx = (y - t) / batch_size</div>
+    <div class="key-insight" style="margin-top:12px;">
+      <strong>なぜ一体化するのか?</strong> Softmax と Cross-Entropy を別々に微分すると複雑な式になるが、
+      <em>合体させると逆伝播が <code>y - t</code> という驚くほどシンプルな形</em>になる(設計上そうなるよう作られている)。
+      これが「予測 - 正解」という直感的な勾配を生み、後続レイヤに流す出発点になる。
+    </div>
+    <div class="note">推論時は Softmax 不要(argmax で十分)、学習時のみこのレイヤを使う。</div>
+  </div>
+
+</div>
+
+<h2>🎯 共通インターフェース(これが全部の土台)</h2>
+<div class="panel">
+<p>全レイヤは同じ形のクラス。これさえ守れば、レゴブロックのように何でも繋がる。</p>
+<pre style="background:#0a0e13;padding:14px;border-radius:4px;overflow-x:auto;"><code>class XxxLayer:
+    def __init__(self):
+        # forward時の入力 or 中間結果を保存(backwardで使う)
+        self.cache = None
+
+    def forward(self, x):
+        # 順伝播: 入力 x から出力 y を計算
+        # backwardで必要な値は self に保存
+        ...
+        return y
+
+    def backward(self, dout):
+        # 逆伝播: 上流の勾配 dout から、入力に対する勾配 dx を返す
+        # 学習パラメータ(W,b)があるレイヤは self.dW, self.db も計算して保存
+        ...
+        return dx</code></pre>
+<div class="note">MulLayer と全く同じパターン。違いは「中で何を計算するか」だけ。</div>
+</div>
+
+<h2>🏗️ 最終的な学習ループの姿</h2>
+<div class="panel">
+<pre style="background:#0a0e13;padding:14px;border-radius:4px;overflow-x:auto;font-size:13px;"><code><span style="color:var(--muted)"># 1. レイヤを順序付きで並べておく</span>
+self.layers = OrderedDict()
+self.layers['Affine1'] = Affine(W1, b1)
+self.layers['Relu1']   = Relu()
+self.layers['Affine2'] = Affine(W2, b2)
+self.last_layer = SoftmaxWithLoss()
+
+<span style="color:var(--muted)"># 2. forward: 全レイヤを順番に通すだけ</span>
+def predict(self, x):
+    for layer in self.layers.values():
+        x = layer.forward(x)
+    return x
+
+def loss(self, x, t):
+    y = self.predict(x)
+    return self.last_layer.<span style="color:var(--green)">forward</span>(y, t)
+
+<span style="color:var(--muted)"># 3. backward: 逆順に backward を呼ぶだけ</span>
+def gradient(self, x, t):
+    self.loss(x, t)                          <span style="color:var(--muted)"># まず forward 走らせる</span>
+    dout = self.last_layer.<span style="color:var(--orange)">backward</span>(1)    <span style="color:var(--muted)"># 末端から開始</span>
+    for layer in <span style="color:var(--purple)">reversed</span>(self.layers.values()):
+        dout = layer.<span style="color:var(--orange)">backward</span>(dout)        <span style="color:var(--muted)"># 順番にバトンを渡していく</span>
+    <span style="color:var(--muted)"># 各 Affine の self.dW, self.db に勾配が溜まる → SGD で W ← W - lr·dW</span></code></pre>
+</div>
+
+<h2>📊 役割分担まとめ表</h2>
+<div class="panel">
+<table>
+  <tr>
+    <th>レイヤ</th><th>役割</th><th>パラメータ</th><th>保存するもの</th><th>位置</th>
+  </tr>
+  <tr>
+    <td><strong style="color:var(--accent)">Affine</strong></td>
+    <td>線形変換 (Wx+b)</td>
+    <td>✅ W, b</td>
+    <td>x, W, b</td>
+    <td>各層</td>
+  </tr>
+  <tr>
+    <td><strong style="color:var(--accent)">ReLU</strong></td>
+    <td>非線形性を入れる</td>
+    <td>なし</td>
+    <td>マスク (x≤0)</td>
+    <td>隠れ層後</td>
+  </tr>
+  <tr>
+    <td><strong style="color:var(--accent)">Sigmoid</strong></td>
+    <td>非線形性 (旧式)</td>
+    <td>なし</td>
+    <td>出力 y</td>
+    <td>隠れ層後</td>
+  </tr>
+  <tr>
+    <td><strong style="color:var(--accent)">Softmax-with-Loss</strong></td>
+    <td>確率化 + 誤差計算</td>
+    <td>なし</td>
+    <td>y, t, batch_size</td>
+    <td>末端のみ</td>
+  </tr>
+</table>
+</div>
+
+<h2>💡 詰まったらここに戻る3つの問い</h2>
+<div class="panel">
+<ol>
+  <li><strong>このレイヤは forward で何を計算する?</strong> → 数式1行で書けるはず</li>
+  <li><strong>backward で必要な値は何?</strong> → それを forward 時に <code>self.</code> に保存する</li>
+  <li><strong>連鎖律: dx = dout × (∂y/∂x) は?</strong> → ∂y/∂x が分かれば、あとは掛けるだけ</li>
+</ol>
+</div>
+
+<p style="text-align:center; color:var(--muted); font-size:12px; margin-top:40px;">
+学習中の場所: <code>/Users/senna/Documents/Repos/from-scratch-dl/layer-naive/</code>
+</p>
+
+</body>
+</html>

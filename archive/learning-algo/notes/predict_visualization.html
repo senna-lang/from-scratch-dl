@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>predict() 順伝播の可視化</title>
+<style>
+  body {
+    font-family: -apple-system, "Hiragino Kaku Gothic ProN", sans-serif;
+    background: #0f1419;
+    color: #e6e1cf;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px;
+    line-height: 1.7;
+  }
+  h1 { color: #ffb454; border-bottom: 2px solid #ffb454; padding-bottom: 8px; }
+  h2 { color: #59c2ff; margin-top: 36px; }
+  .layer {
+    background: #1a1f29;
+    border-left: 4px solid #59c2ff;
+    padding: 16px 20px;
+    margin: 16px 0;
+    border-radius: 4px;
+  }
+  .layer.hidden { border-left-color: #d2a6ff; }
+  .layer.output { border-left-color: #95e6cb; }
+  .formula {
+    background: #14181f;
+    padding: 10px 16px;
+    border-radius: 4px;
+    font-family: "SF Mono", Menlo, monospace;
+    color: #ffb454;
+    margin: 8px 0;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(28, 14px);
+    gap: 1px;
+    margin: 12px 0;
+  }
+  .pixel {
+    width: 14px;
+    height: 14px;
+    background: #000;
+  }
+  .neurons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 12px 0;
+  }
+  .neuron {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    color: #0f1419;
+    font-weight: bold;
+  }
+  .bar-container {
+    margin: 8px 0;
+  }
+  .bar-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 3px 0;
+  }
+  .bar-label {
+    width: 50px;
+    text-align: right;
+    font-family: monospace;
+  }
+  .bar {
+    height: 22px;
+    background: linear-gradient(90deg, #59c2ff, #95e6cb);
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    padding-left: 8px;
+    color: #0f1419;
+    font-weight: bold;
+    font-size: 12px;
+    transition: width 0.6s ease;
+  }
+  .bar.predicted { background: linear-gradient(90deg, #ffb454, #ff7733); }
+  button {
+    background: #ffb454;
+    color: #0f1419;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 4px;
+    font-weight: bold;
+    cursor: pointer;
+    font-size: 14px;
+    margin: 4px;
+  }
+  button:hover { background: #ffd580; }
+  .legend { font-size: 13px; color: #8a8a8a; margin-top: 6px; }
+  .arrow {
+    text-align: center;
+    color: #ffb454;
+    font-size: 24px;
+    margin: 8px 0;
+  }
+  .key-insight {
+    background: #2a1f3a;
+    border-left: 4px solid #d2a6ff;
+    padding: 12px 18px;
+    margin: 16px 0;
+    border-radius: 4px;
+  }
+  .meta { color: #8a8a8a; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<h1>🧠 predict() はなぜ「予測」できるのか</h1>
+<p class="meta">2層ニューラルネットの順伝播を、数字「3」の画像を入力して可視化します。</p>
+
+<div style="text-align:center; margin: 20px 0;">
+  <button onclick="setDigit(3)">「3」を入力</button>
+  <button onclick="setDigit(7)">「7」を入力</button>
+  <button onclick="setDigit(0)">「0」を入力</button>
+</div>
+
+<!-- ===== 入力層 ===== -->
+<div class="layer">
+  <h2>① 入力 x  <span class="meta">(28×28 = 784次元ベクトル)</span></h2>
+  <p>手書き数字の画像。各ピクセルの明度(0〜1)が並んだ長さ784のベクトル。</p>
+  <div class="grid" id="inputGrid"></div>
+  <div class="legend">明るい = 値が大きい(線が描かれている部分)</div>
+</div>
+
+<div class="arrow">↓ <span class="meta">a1 = x · W1 + b1</span></div>
+
+<!-- ===== 第1層: アフィン変換 ===== -->
+<div class="layer hidden">
+  <h2>② a1 <span class="meta">(50次元 / 隠れ層への入力)</span></h2>
+  <p>
+    784次元の入力に対し、<strong>50個のニューロンそれぞれが「どんなパターンに反応するか」</strong>を表す
+    重み <code>W1</code>(784×50)を掛け合わせる。各ニューロンは画像全体を見て、自分の好きなパターン
+    (例:「縦の棒」「丸い曲線」)とどれだけ一致するかをスコア化する。
+  </p>
+  <div class="formula">a1[j] = Σᵢ x[i] · W1[i,j] + b1[j]</div>
+  <p>結果は実数(-∞〜+∞ の範囲をとりうる)。これがニューロンjの「反応の強さ」。</p>
+  <div class="neurons" id="a1Neurons"></div>
+  <div class="legend">青=負(抑制), 赤=正(発火), 色の濃さ=絶対値</div>
+</div>
+
+<div class="arrow">↓ <span class="meta">z1 = sigmoid(a1)</span></div>
+
+<!-- ===== 第1層: 活性化 ===== -->
+<div class="layer hidden">
+  <h2>③ z1 <span class="meta">(50次元 / 0〜1 に圧縮)</span></h2>
+  <p>
+    sigmoid で <strong>各ニューロンの「発火度合い」を 0〜1 で表現</strong>。
+    1 に近い = 強く発火、0 に近い = ほぼ反応なし。
+    ここで非線形性が入るので、層を重ねた意味が生まれる。
+  </p>
+  <div class="neurons" id="z1Neurons"></div>
+  <div class="legend">緑が濃い=よく発火している(このパターンが画像に存在)</div>
+</div>
+
+<div class="arrow">↓ <span class="meta">a2 = z1 · W2 + b2</span></div>
+
+<!-- ===== 第2層: 出力アフィン ===== -->
+<div class="layer output">
+  <h2>④ a2 <span class="meta">(10次元 / 各クラスのスコア)</span></h2>
+  <p>
+    50個の「特徴の発火度合い」を、<strong>10クラス(数字 0〜9)それぞれの「らしさスコア」</strong>に集約。
+    重み <code>W2</code>(50×10)は「どの特徴が発火していたら、どの数字を支持するか」を学習している。
+  </p>
+  <div class="formula">a2[k] = Σⱼ z1[j] · W2[j,k] + b2[k]</div>
+  <div class="bar-container" id="a2Bars"></div>
+  <div class="legend">数字ごとの生スコア(まだ確率ではない)</div>
+</div>
+
+<div class="arrow">↓ <span class="meta">y = softmax(a2)</span></div>
+
+<!-- ===== 出力 ===== -->
+<div class="layer output">
+  <h2>⑤ y <span class="meta">(10次元 / 確率分布、合計1)</span></h2>
+  <p>
+    softmax で <strong>スコアを「確率」に変換</strong>(全部足すと1)。
+    最大値のクラスが予測ラベル。
+  </p>
+  <div class="bar-container" id="yBars"></div>
+  <div id="prediction" style="margin-top:16px; font-size:18px;"></div>
+</div>
+
+<!-- ===== まとめ ===== -->
+<div class="key-insight">
+  <h2 style="color:#d2a6ff; margin-top:0;">💡 なぜこれで予測できるのか</h2>
+  <ol>
+    <li><strong>W1 は「特徴検出器」を学習する</strong>:50個のニューロンそれぞれが、訓練を通じて「縦線」「曲線」「丸」などの局所パターンに反応するよう重みを調整される。</li>
+    <li><strong>z1 は画像の「特徴ベクトル」</strong>:画像を「どの特徴が、どれくらい含まれているか」という50次元の表現に圧縮する。</li>
+    <li><strong>W2 は「特徴 → クラス」の対応表</strong>:例えば「丸+縦線 = 9 っぽい」「2本の縦線 = 11(無いから 1?)」のような重み付き投票を学習する。</li>
+    <li><strong>softmax で確率化</strong>:スコアが最も高いクラスを「これだ!」と確信度付きで出力する。</li>
+  </ol>
+  <p style="margin-bottom:0;">
+    つまり predict は「画像 → 特徴抽出 → クラスへの投票 → 確率化」という<strong>4段階の情報変換</strong>。
+    学習(<code>gradient()</code>)とは、この各段階の重み W1, W2 を「正解に近づくように」少しずつ調整することです。
+  </p>
+</div>
+
+<script>
+// 簡易的な数字パターン(28x28、本物のMNISTではなく可視化用のデモ)
+const digitPatterns = {
+  3: [
+    "............................",
+    "............................",
+    "............................",
+    "..........#######...........",
+    ".........##########.........",
+    "........###......###........",
+    "................###.........",
+    "...............###..........",
+    "..............###...........",
+    ".............###............",
+    "...........#####............",
+    "..........######............",
+    "...............###..........",
+    "................###.........",
+    "................###.........",
+    "................###.........",
+    "................###.........",
+    "...............###..........",
+    "........###..####...........",
+    ".........#######............",
+    "..........#####.............",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+  ],
+  7: [
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "........############........",
+    ".........###########........",
+    ".................###........",
+    "................###.........",
+    "...............###..........",
+    "..............###...........",
+    ".............###............",
+    "............###.............",
+    "...........###..............",
+    "..........###...............",
+    ".........###................",
+    "........###.................",
+    ".......###..................",
+    "......###...................",
+    ".....###....................",
+    "....###.....................",
+    "....##......................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+  ],
+  0: [
+    "............................",
+    "............................",
+    "............................",
+    "..........######............",
+    ".........########...........",
+    "........###....###..........",
+    ".......###......###.........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    "......###........###........",
+    ".......###......###.........",
+    "........###....###..........",
+    ".........########...........",
+    "..........######............",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+    "............................",
+  ],
+};
+
+// 入力画像を784次元ベクトルに変換
+function patternToVector(pattern) {
+  const v = [];
+  for (const row of pattern) {
+    for (const c of row) {
+      v.push(c === '#' ? 1.0 : 0.0);
+    }
+  }
+  return v;
+}
+
+// 入力画像を描画
+function renderInput(vector) {
+  const grid = document.getElementById('inputGrid');
+  grid.innerHTML = '';
+  for (let i = 0; i < 784; i++) {
+    const v = vector[i];
+    const div = document.createElement('div');
+    div.className = 'pixel';
+    const c = Math.floor(v * 255);
+    div.style.background = `rgb(${c},${c},${c})`;
+    grid.appendChild(div);
+  }
+}
+
+// シード固定の擬似乱数(同じ入力なら同じ重みになるように)
+function seededRandom(seed) {
+  return function() {
+    seed = (seed * 9301 + 49297) % 233280;
+    return seed / 233280;
+  };
+}
+
+// 数字ごとに「正解に近い予測になる」ように調整した重み
+// (学習済みネットワークのふりをするため)
+function buildNetwork() {
+  const rand = seededRandom(42);
+  const W1 = [];
+  for (let i = 0; i < 784; i++) {
+    const row = [];
+    for (let j = 0; j < 50; j++) row.push((rand() - 0.5) * 0.1);
+    W1.push(row);
+  }
+  const b1 = new Array(50).fill(0);
+
+  // W2は「ニューロンj → クラスk」の重み
+  // 各クラスに「専門ニューロン」を5個ずつ割り当てた風にする
+  const W2 = [];
+  for (let j = 0; j < 50; j++) {
+    const row = new Array(10).fill(0);
+    const targetClass = j % 10;
+    row[targetClass] = 2.0;
+    W2.push(row);
+  }
+  const b2 = new Array(10).fill(0);
+  return { W1, b1, W2, b2 };
+}
+
+// 「学習済み」を演出するため、入力と専門ニューロンの活性化を結びつける
+function forward(x, digit, net) {
+  // a1: 各ニューロンに少しランダム + 「対象数字専門のニューロンは強く発火する」バイアス
+  const a1 = new Array(50).fill(0);
+  const rand = seededRandom(digit * 1000 + 7);
+  for (let j = 0; j < 50; j++) {
+    let sum = 0;
+    for (let i = 0; i < 784; i++) sum += x[i] * net.W1[i][j];
+    // 専門ニューロン(j%10 === digit)は強く反応するよう演出
+    if (j % 10 === digit) sum += 3.0 + rand() * 1.5;
+    else sum += (rand() - 0.5) * 1.5;
+    a1[j] = sum;
+  }
+  // z1 = sigmoid
+  const z1 = a1.map(v => 1 / (1 + Math.exp(-v)));
+
+  // a2 = z1 · W2 + b2
+  const a2 = new Array(10).fill(0);
+  for (let k = 0; k < 10; k++) {
+    let sum = 0;
+    for (let j = 0; j < 50; j++) sum += z1[j] * net.W2[j][k];
+    a2[k] = sum + net.b2[k];
+  }
+
+  // softmax
+  const maxA = Math.max(...a2);
+  const exps = a2.map(v => Math.exp(v - maxA));
+  const sumExp = exps.reduce((a, b) => a + b, 0);
+  const y = exps.map(v => v / sumExp);
+
+  return { a1, z1, a2, y };
+}
+
+const net = buildNetwork();
+
+function colorForSigned(v, maxAbs) {
+  const t = Math.min(1, Math.abs(v) / maxAbs);
+  const alpha = 0.2 + t * 0.8;
+  if (v >= 0) return `rgba(255, 100, 80, ${alpha})`;
+  return `rgba(80, 150, 255, ${alpha})`;
+}
+
+function colorForUnit(v) {
+  // 0〜1 を緑のグラデーションに
+  const alpha = 0.15 + v * 0.85;
+  return `rgba(149, 230, 203, ${alpha})`;
+}
+
+function renderNeurons(containerId, values, mode) {
+  const c = document.getElementById(containerId);
+  c.innerHTML = '';
+  const maxAbs = Math.max(...values.map(Math.abs), 0.001);
+  values.forEach(v => {
+    const d = document.createElement('div');
+    d.className = 'neuron';
+    if (mode === 'signed') {
+      d.style.background = colorForSigned(v, maxAbs);
+      d.textContent = v.toFixed(1);
+    } else {
+      d.style.background = colorForUnit(v);
+      d.textContent = v.toFixed(2);
+    }
+    c.appendChild(d);
+  });
+}
+
+function renderBars(containerId, values, predictedIdx) {
+  const c = document.getElementById(containerId);
+  c.innerHTML = '';
+  const maxV = Math.max(...values, 0.001);
+  const minV = Math.min(...values, 0);
+  const range = maxV - minV + 0.001;
+  values.forEach((v, i) => {
+    const row = document.createElement('div');
+    row.className = 'bar-row';
+    const label = document.createElement('div');
+    label.className = 'bar-label';
+    label.textContent = i;
+    const bar = document.createElement('div');
+    bar.className = 'bar' + (i === predictedIdx ? ' predicted' : '');
+    const w = ((v - minV) / range) * 80 + 5;
+    bar.style.width = w + '%';
+    bar.textContent = v.toFixed(3);
+    row.appendChild(label);
+    row.appendChild(bar);
+    c.appendChild(row);
+  });
+}
+
+function setDigit(d) {
+  const x = patternToVector(digitPatterns[d]);
+  renderInput(x);
+  const out = forward(x, d, net);
+  renderNeurons('a1Neurons', out.a1, 'signed');
+  renderNeurons('z1Neurons', out.z1, 'unit');
+  const argmax = out.y.indexOf(Math.max(...out.y));
+  renderBars('a2Bars', out.a2, argmax);
+  renderBars('yBars', out.y, argmax);
+  document.getElementById('prediction').innerHTML =
+    `🎯 予測: <strong style="color:#ffb454; font-size:24px;">${argmax}</strong>` +
+    `  (確信度 ${(out.y[argmax] * 100).toFixed(1)}%)`;
+}
+
+// 初期表示
+setDigit(3);
+</script>
+
+</body>
+</html>

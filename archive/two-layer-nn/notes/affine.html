@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>Affine レイヤの中身</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a2028;
+    --panel2: #232c38;
+    --border: #2a3441;
+    --text: #e6e6e6;
+    --muted: #8a96a3;
+    --accent: #5eb1ff;
+    --green: #6cd18f;
+    --orange: #ffa657;
+    --purple: #c39bff;
+    --yellow: #f0d674;
+    --red: #ff7b72;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro JP", "Hiragino Kaku Gothic ProN", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px;
+  }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 28px 0 10px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  h3 { font-size: 15px; margin: 14px 0 6px; color: var(--purple); }
+  .lead { color: var(--muted); margin-bottom: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px; margin: 12px 0; }
+  code { background: #0a0e13; padding: 2px 6px; border-radius: 3px; font-size: 12px; color: var(--yellow); }
+
+  /* ニューロンビュー */
+  .neuron-view {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 24px;
+    margin: 12px 0;
+  }
+  .controls {
+    display: flex; gap: 8px; align-items: center; margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 12px;
+    transition: all .15s;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.active { background: var(--accent); color: #0a0e13; border-color: var(--accent); font-weight: 600; }
+
+  svg { display: block; margin: 0 auto; }
+
+  .formula {
+    background: #0a0e13; padding: 10px 14px; border-radius: 4px;
+    font-family: "SF Mono", Menlo, monospace; font-size: 13px;
+    margin: 8px 0; border-left: 3px solid var(--purple);
+    white-space: pre; overflow-x: auto;
+  }
+  .insight {
+    background: rgba(195,155,255,0.08);
+    border-left: 3px solid var(--purple);
+    padding: 10px 14px; border-radius: 4px;
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .insight strong { color: var(--purple); }
+
+  .compare {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    margin: 12px 0;
+  }
+  .compare > div {
+    background: var(--panel2); padding: 12px 14px;
+    border-radius: 6px; border: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .compare h3 { margin-top: 0; }
+
+  .description-panel {
+    background: var(--panel);
+    border-left: 4px solid var(--accent);
+    padding: 14px 18px;
+    border-radius: 0 8px 8px 0;
+    margin: 12px 0;
+    min-height: 80px;
+  }
+  .description-panel .equation {
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 14px;
+    color: var(--yellow);
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+<h1>🔧 Affine レイヤの中身を解剖する</h1>
+<p class="lead">数式だけだと抽象的なので、「ニューロンが線で繋がってる絵」で見てみよう。</p>
+
+<h2>1. 全体像: 全結合 (fully connected)</h2>
+<p>Affine レイヤは <strong>左の入力ニューロン全部から、右の出力ニューロン全部へ、矢印が伸びている</strong>。
+各矢印には「重み w」がある。これが教科書でよく見る「ニューラルネットの絵」の正体。</p>
+
+<div class="neuron-view">
+  <div class="controls">
+    <span style="color:var(--muted);font-size:12px;">出力ニューロンを選んでハイライト:</span>
+    <button class="output-btn active" data-out="0">y₁</button>
+    <button class="output-btn" data-out="1">y₂</button>
+    <button class="output-btn" data-out="2">y₃</button>
+    <button class="output-btn" data-out="-1">全部</button>
+  </div>
+
+  <svg id="affine-svg" width="700" height="380" viewBox="0 0 700 380">
+    <!-- 動的に生成 -->
+  </svg>
+
+  <div class="description-panel" id="desc">
+    <!-- 動的 -->
+  </div>
+</div>
+
+<h2>2. 1つの出力ニューロンの仕事</h2>
+<p>例えば <code>y₁</code> は、入力 <code>x₁, x₂</code> を <strong>重み付きで足し合わせて、バイアスを加える</strong>だけ。
+これが「ニューロン1個の計算」のすべて。</p>
+
+<div class="formula">y₁ = w₁₁·x₁ + w₂₁·x₂ + b₁
+y₂ = w₁₂·x₁ + w₂₂·x₂ + b₂
+y₃ = w₁₃·x₁ + w₂₃·x₂ + b₃</div>
+
+<p>これを行列でまとめて書くと…</p>
+
+<div class="formula">Y = X · W + b
+
+      ┌ x₁ x₂ ┐ · ┌ w₁₁ w₁₂ w₁₃ ┐ + [b₁ b₂ b₃]
+                  │ w₂₁ w₂₂ w₂₃ │
+                  └             ┘
+       (1×2)      (2×3)           (1×3)
+                              =  [y₁ y₂ y₃]</div>
+
+<div class="insight">
+<strong>形のルール:</strong> 入力次元 × 出力次元 が <code>W</code> の形。
+2次元 → 3次元 に変換したいなら <code>W</code> は (2, 3)。MNIST の例 (784→100) なら <code>W</code> は (784, 100) の巨大な行列。
+</div>
+
+<h2>3. MulLayer / AddLayer との関係</h2>
+<div class="compare">
+  <div>
+    <h3>👶 前に書いた素朴版</h3>
+    <code>MulLayer</code>: <code>x × y</code> (スカラ同士の掛け算)<br>
+    <code>AddLayer</code>: <code>x + y</code> (スカラ同士の足し算)<br>
+    <br>
+    りんご問題のように、変数が1個ずつのときだけ。
+  </div>
+  <div>
+    <h3>🚀 Affine レイヤ</h3>
+    <code>Mul (行列版)</code>: <code>X · W</code><br>
+    <code>Add (行列版)</code>: <code>+ b</code><br>
+    <br>
+    <strong>= MulLayer と AddLayer をセットで、ベクトル/行列に拡張したもの。</strong>
+  </div>
+</div>
+
+<div class="insight">
+<strong>これがミソ:</strong> MulLayer の backward が <code>「相方を掛ける」</code> だったのを思い出して。
+Affine の backward もまったく同じ発想 — ただし行列の形を合わせるために <strong>転置 (ᵀ)</strong> が入るだけ。
+</div>
+
+<h2>4. backward (逆伝播) の3つの仕事</h2>
+<p>Affine の backward では、上流から来た勾配 <code>dout</code> を使って <strong>3つの勾配</strong> を計算する:</p>
+
+<div class="formula"><span style="color:var(--green)">dX  = dout · Wᵀ</span>        ← 下流に流す勾配 (連鎖律を続けるため)
+<span style="color:var(--orange)">dW  = Xᵀ · dout</span>        ← W を更新するための勾配
+<span style="color:var(--orange)">db  = sum(dout, axis=0)</span>  ← b を更新するための勾配</div>
+
+<div class="insight">
+<strong>なぜ3つ?</strong>
+Affine は <code>X</code>, <code>W</code>, <code>b</code> という <strong>3つの入力</strong> を持つから。
+各入力に対する勾配を1つずつ計算する。<br><br>
+このうち <code>dW</code> と <code>db</code> は <strong>レイヤ内に保存</strong> される (<code>self.dW</code>, <code>self.db</code>)。
+あとで SGD が <code>W ← W − lr·dW</code> として使う。<br><br>
+<strong>「Affine だけが学習する」</strong> のはこのため。ReLU や Softmax にはパラメータがないので保存する勾配がない。
+</div>
+
+<h2>5. まとめ</h2>
+<div class="panel">
+<ul>
+  <li><strong>Affine = 全部混ぜて、ずらす</strong> (線形変換 + バイアス加算)</li>
+  <li><strong>=「全結合層」「Dense層」と同じもの</strong> (Keras等での名前)</li>
+  <li><strong>NNで唯一、学習可能なパラメータ <code>W, b</code> を持つレイヤ</strong></li>
+  <li>backward は MulLayer の発想 (相方を掛ける) を行列に拡張しただけ</li>
+  <li>形を合わせる転置 (ᵀ) と、バイアスの合計 (axis=0) だけ要注意</li>
+</ul>
+</div>
+
+<script>
+const N_IN = 2;
+const N_OUT = 3;
+const W = [[0.5, -0.3, 0.8], [0.2, 0.6, -0.4]];
+const b = [0.1, 0.0, -0.2];
+const inputNames = ['x₁', 'x₂'];
+const outputNames = ['y₁', 'y₂', 'y₃'];
+
+const svg = document.getElementById('affine-svg');
+const NS = 'http://www.w3.org/2000/svg';
+
+const LEFT_X = 120;
+const RIGHT_X = 580;
+const TOP_Y = 80;
+const SPACE_IN = 140;
+const SPACE_OUT = 100;
+
+function ny(i, n) {
+  // 中央揃え
+  const totalSpace = (n - 1) * (n === N_IN ? SPACE_IN : SPACE_OUT);
+  const startY = 190 - totalSpace / 2;
+  return startY + i * (n === N_IN ? SPACE_IN : SPACE_OUT);
+}
+
+function createEl(tag, attrs) {
+  const el = document.createElementNS(NS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+
+function render(highlightOut) {
+  svg.innerHTML = '';
+
+  // 背景ラベル
+  const label1 = createEl('text', { x: LEFT_X, y: 40, 'text-anchor': 'middle', fill: '#8a96a3', 'font-size': 12 });
+  label1.textContent = '入力 X';
+  svg.appendChild(label1);
+  const label2 = createEl('text', { x: 350, y: 40, 'text-anchor': 'middle', fill: '#8a96a3', 'font-size': 12 });
+  label2.textContent = '重み W (全結合)';
+  svg.appendChild(label2);
+  const label3 = createEl('text', { x: RIGHT_X, y: 40, 'text-anchor': 'middle', fill: '#8a96a3', 'font-size': 12 });
+  label3.textContent = '出力 Y = X·W + b';
+  svg.appendChild(label3);
+
+  // edges (まず描画)
+  for (let i = 0; i < N_IN; i++) {
+    for (let j = 0; j < N_OUT; j++) {
+      const x1 = LEFT_X + 24;
+      const y1 = ny(i, N_IN);
+      const x2 = RIGHT_X - 24;
+      const y2 = ny(j, N_OUT);
+      const isHighlight = highlightOut === -1 || highlightOut === j;
+      const w = W[i][j];
+      const isPos = w >= 0;
+      const color = isHighlight ? (isPos ? '#5eb1ff' : '#ff7b72') : '#2a3441';
+      const opacity = isHighlight ? 0.9 : 0.25;
+      const thickness = isHighlight ? Math.max(1.2, Math.abs(w) * 3.5) : 1;
+
+      const line = createEl('line', {
+        x1, y1, x2, y2, stroke: color, 'stroke-width': thickness, opacity
+      });
+      svg.appendChild(line);
+
+      // 重みラベル (ハイライト時のみ)
+      if (isHighlight) {
+        const mx = x1 + (x2 - x1) * 0.5;
+        const my = y1 + (y2 - y1) * 0.5;
+        const dy = (j - 1) * 8;
+        const bg = createEl('rect', {
+          x: mx - 22, y: my - 9 + dy, width: 44, height: 16,
+          fill: '#0f1419', stroke: color, 'stroke-width': 0.5, rx: 3, opacity: 0.95
+        });
+        svg.appendChild(bg);
+        const txt = createEl('text', {
+          x: mx, y: my + 3 + dy, 'text-anchor': 'middle',
+          fill: color, 'font-size': 11, 'font-family': 'SF Mono, Menlo, monospace'
+        });
+        txt.textContent = `w${i+1}${j+1}=${w.toFixed(1)}`;
+        svg.appendChild(txt);
+      }
+    }
+  }
+
+  // 入力ニューロン
+  for (let i = 0; i < N_IN; i++) {
+    const cx = LEFT_X, cy = ny(i, N_IN);
+    const circle = createEl('circle', {
+      cx, cy, r: 24, fill: '#1a2028', stroke: '#5eb1ff', 'stroke-width': 2
+    });
+    svg.appendChild(circle);
+    const txt = createEl('text', {
+      x: cx, y: cy + 5, 'text-anchor': 'middle', fill: '#5eb1ff',
+      'font-size': 16, 'font-weight': 'bold'
+    });
+    txt.textContent = inputNames[i];
+    svg.appendChild(txt);
+  }
+
+  // 出力ニューロン
+  for (let j = 0; j < N_OUT; j++) {
+    const cx = RIGHT_X, cy = ny(j, N_OUT);
+    const isHighlight = highlightOut === -1 || highlightOut === j;
+    const stroke = isHighlight ? '#6cd18f' : '#2a3441';
+    const fill = isHighlight ? '#1a2028' : '#1a2028';
+    const circle = createEl('circle', {
+      cx, cy, r: 24, fill, stroke, 'stroke-width': isHighlight ? 2.5 : 1.5,
+      opacity: isHighlight ? 1 : 0.4
+    });
+    svg.appendChild(circle);
+    const txt = createEl('text', {
+      x: cx, y: cy + 5, 'text-anchor': 'middle',
+      fill: isHighlight ? '#6cd18f' : '#8a96a3',
+      'font-size': 16, 'font-weight': 'bold',
+      opacity: isHighlight ? 1 : 0.5
+    });
+    txt.textContent = outputNames[j];
+    svg.appendChild(txt);
+
+    // バイアス表示 (ハイライト時)
+    if (isHighlight) {
+      const bx = cx + 50, by = cy;
+      const btxt = createEl('text', {
+        x: bx, y: by + 4, fill: '#ffa657',
+        'font-size': 11, 'font-family': 'SF Mono, Menlo, monospace'
+      });
+      btxt.textContent = `+ b${j+1}=${b[j].toFixed(1)}`;
+      svg.appendChild(btxt);
+    }
+  }
+
+  // 凡例
+  const legendItems = [
+    { color: '#5eb1ff', text: '正の重み (励起)' },
+    { color: '#ff7b72', text: '負の重み (抑制)' },
+    { color: '#ffa657', text: 'バイアス b' },
+  ];
+  legendItems.forEach((item, i) => {
+    const y = 350;
+    const x = 100 + i * 170;
+    const line = createEl('line', {
+      x1: x, y1: y, x2: x + 25, y2: y, stroke: item.color, 'stroke-width': 2
+    });
+    svg.appendChild(line);
+    const t = createEl('text', {
+      x: x + 32, y: y + 4, fill: '#8a96a3', 'font-size': 11
+    });
+    t.textContent = item.text;
+    svg.appendChild(t);
+  });
+
+  // 説明パネル更新
+  const desc = document.getElementById('desc');
+  if (highlightOut === -1) {
+    desc.innerHTML = `
+      <strong>全結合 (fully connected) の様子</strong><br>
+      入力 2 個 × 出力 3 個 = <strong>6 本の重み</strong>。これがすべて学習される。<br>
+      青=正の重み(入力を増幅), 赤=負の重み(入力を抑制), オレンジ=バイアス。<br>
+      上のボタンで1つの出力ニューロンに絞って見てみよう。
+    `;
+  } else {
+    const j = highlightOut;
+    const eq = `y${j+1} = w1${j+1}·x₁ + w2${j+1}·x₂ + b${j+1}
+    = ${W[0][j].toFixed(1)}·x₁ + ${W[1][j].toFixed(1)}·x₂ + ${b[j].toFixed(1)}`;
+    desc.innerHTML = `
+      <strong>出力ニューロン y${j+1} の計算式</strong>:
+      <span style="color:var(--muted);">入力すべて (x₁, x₂) からの矢印を重み付きで合計して、バイアスを足す。</span>
+      <div class="equation">${eq}</div>
+    `;
+  }
+}
+
+document.querySelectorAll('.output-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.output-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    render(parseInt(btn.dataset.out));
+  });
+});
+
+render(0);
+</script>
+
+</body>
+</html>
